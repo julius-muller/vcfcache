@@ -16,7 +16,10 @@
 # jobs 3721/3722): default 1864-2158 s (4 runs), serial 1909-1969, G1 returning memory
 # (-XX:G1PeriodicGCInterval=10000 and the same free ratios; whole genome 25.2 GB, job 3723)
 # 1935-1978: the collectors that let the whole genome fit cost about 2-3% against the default one,
-# within its spread; G1 returning memory is no faster than serial. SnpSift
+# within its spread; G1 returning memory is no faster than serial. The serial collector does not fit
+# genomes above about 5 M records (40-genome campaign, cohort40.sh: the direct run of 7 of 8 such genomes
+# was killed, the eighth peaked at 29.6 GB), so the SnpSift stages use G1 returning memory (25.2 GB on
+# KPGP-00128 against 27.2 GB serial; jobs 3723 and 3719), the collector closest to the JVM default. SnpSift
 # needs the SnpEff config to start. -noId keeps the sample's ID column (the sources carry no IDs).
 # VEP's plugin sources (REVEL, AlphaMissense, pLI, LoFtool, GWAS) have no SnpSift counterpart for
 # these files and are left out.
@@ -27,7 +30,7 @@ SE=/results/snpeff/dist
 # the cluster) the warning landed in the VCF stream between two stages (snpeff_dbsnp_split.sh, job 3663)
 JAVA="$SE/jre/bin/java -XX:-UsePerfData -Xlog:disable -Xlog:all=warning:stderr"
 SNPEFF="$JAVA -Xmx${SNPEFF_HEAP:-6g} -jar $SE/snpEff/snpEff.jar -noLog -noStats -nodownload -c $SE/snpEff/snpEff.config -dataDir $SE/snpEff/data GRCh38.115 - 2>> $ERR"
-sift() { echo "| $JAVA ${SIFT_JOPT--XX:+UseSerialGC -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30} -Xmx${3:-2g} -jar $SE/SnpSift.jar annotate -noLog -c $SE/snpEff/snpEff.config -noId ${2:+-name $2} $1 - 2>> $ERR"; }
+sift() { echo "| $JAVA ${SIFT_JOPT--XX:G1PeriodicGCInterval=10000 -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30} -Xmx${3:-2g} -jar $SE/SnpSift.jar annotate -noLog -c $SE/snpEff/snpEff.config -noId ${2:+-name $2} $1 - 2>> $ERR"; }
 # dbSNP: five chromosome groups with their own .sidx (snpeff_dbsnp_split.sh: the index of the whole
 # file does not fit a 26 GB heap), else the whole file through tabix
 if [ -e $CU/dbsnp_g1.vcf.sidx ]; then DBSNP=$(for g in 1 2 3 4 5; do echo -n "$(sift $CU/dbsnp_g$g.vcf "" ${DBSNP_HEAP:-3g}) "; done)
