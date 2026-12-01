@@ -35,7 +35,16 @@ sift() { echo "| $JAVA ${SIFT_JOPT--XX:G1PeriodicGCInterval=10000 -XX:MinHeapFre
 # file does not fit a 26 GB heap), else the whole file through tabix
 if [ -e $CU/dbsnp_g1.vcf.sidx ]; then DBSNP=$(for g in 1 2 3 4 5; do echo -n "$(sift $CU/dbsnp_g$g.vcf "" ${DBSNP_HEAP:-3g}) "; done)
 else DBSNP=$(sift $CU/dbsnp.vcf.gz); fi
-SPIPE="$SNPEFF $(sift $CU/clinvar.vcf) $(sift $CU/gnomad.vcf "" ${GNOMAD_HEAP:-5g}) $DBSNP"
-SPIPE="$SPIPE $(sift $T/spliceai_snv.vcf SNV_) $(sift $T/spliceai_indel.vcf INDEL_) $(sift $CU/phylop.vcf)"
-SPIPE="$SPIPE $(sift $CU/trackA.vcf) $(sift $CU/trackB.vcf)"
+# STACK (cohort40.sh): full (default) the 8 sources; light = ClinVar, gnomAD and dbSNP (the light stack of
+# the other annotators adds REVEL and AlphaMissense, which have no SnpSift source here, as in full);
+# vanilla = SnpEff alone.
+case ${STACK:-full} in
+full)
+  SPIPE="$SNPEFF $(sift $CU/clinvar.vcf) $(sift $CU/gnomad.vcf "" ${GNOMAD_HEAP:-5g}) $DBSNP"
+  SPIPE="$SPIPE $(sift $T/spliceai_snv.vcf SNV_) $(sift $T/spliceai_indel.vcf INDEL_) $(sift $CU/phylop.vcf)"
+  SPIPE="$SPIPE $(sift $CU/trackA.vcf) $(sift $CU/trackB.vcf)";;
+light) SPIPE="$SNPEFF $(sift $CU/clinvar.vcf) $(sift $CU/gnomad.vcf "" ${GNOMAD_HEAP:-5g}) $DBSNP";;
+vanilla) SPIPE="$SNPEFF";;
+*) echo "unknown stack $STACK" >&2; return 1;;
+esac
 SNPEFF_VERSION="$JAVA -jar $SE/snpEff/snpEff.jar -version"

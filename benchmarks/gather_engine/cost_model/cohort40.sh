@@ -17,19 +17,28 @@
 # the 23 KPGP genomes beyond it) and extra (sites of the 23 SGDP genomes beyond both). VEP 116.3 and
 # SnpEff reuse their mission's bp and new parts; each annotator annotates each record on its own, and
 # the digests of the cached runs check that.
-# Usage: cohort40.sh <deployment> <fastvep|veprs|vep116|snpeff> part <bp|new|extra> <k> | measure <sample>
+# STACK (environment, default full) picks the annotation scenario, on the same genomes and caches:
+#   full     the mission stack (11 sources; SnpEff 8),
+#   light    ClinVar, gnomAD, dbSNP, REVEL and AlphaMissense (SnpEff: the first three, which are all
+#            of these it has as SnpSift sources, see snpeff_stack.sh),
+#   vanilla  the annotator alone, with the same flags (fastVEP and vep-rs --hgvs, VEP --hgvs, SnpEff
+#            with its database).
+# light and vanilla annotate all their cache parts themselves and write to /results/cohort40/<an>_<stack>.
+# Usage: [STACK=light|vanilla] cohort40.sh <deployment> <fastvep|veprs|vep116|snpeff> part <bp|new|extra> <k> | measure <sample> | test <chr:from-to>
 set -uo pipefail
 DEP=$1; AN=$2; MODE=$3
+STACK=${STACK:-full}; case $STACK in full) SX="";; light|vanilla) SX=_$STACK;; *) echo "unknown stack $STACK"; exit 1;; esac
+export STACK
 export PATH=/results/input-preserving-20261105-tools/bin:$PATH
 PY=/results/deployment/vcfcache-native-pilot-20261023c/.venv/bin/python
 CM=/results/fastvep05/cost_model
-PR=/results/cohort40/prep; A=/results/cohort40/$AN; PA=$A/parts; mkdir -p $PA
+PR=/results/cohort40/prep; A=/results/cohort40/$AN$SX; PA=$A/parts; mkdir -p $PA
 BP=/mnt/data/vcfcache_benchmarks/bundled_zenodo_blueprints/gnomad_v4.1_GRCh38_joint_af001/blueprint/vcfcache.bcf
 ls /results /results/cohort40 $PR $A > /dev/null 2>&1   # clears a stale "no such directory" on some nodes
 log() { echo "[$(date -Is)] $*"; }
-echo "node $(hostname), $AN, mode $MODE ${*:4}"
+echo "node $(hostname), $AN, stack $STACK, mode $MODE ${*:4}"
 test -e $PR/READY || { echo "prep missing"; exit 1; }
-partdir() { case $AN/$1 in vep116/bp|vep116/new) echo /results/vep116/mission/parts;; snpeff/bp|snpeff/new) echo /results/snpeff/mission/parts;; *) echo $PA;; esac; }
+partdir() { case $STACK/$AN/$1 in full/vep116/bp|full/vep116/new) echo /results/vep116/mission/parts;; full/snpeff/bp|full/snpeff/new) echo /results/snpeff/mission/parts;; *) echo $PA;; esac; }
 input() { case $1 in bp) echo $BP;; new) echo /results/vep116/mission/parts/new.bcf;; extra) echo $PR/extra.bcf;; esac; }
 
 # ---- the annotators: node-local data, anno <in> <out> <threads> [regions], mkcache <name> <annotated> ----
@@ -51,19 +60,32 @@ fastvep)
     cp $T1/sa10/track[ab].* $M10/ || exit 1; touch $R/SOURCES10
   fi
   [ $(ls $M16 | wc -l) = $(ls $M10 | wc -l) ] || { echo "source sets differ"; exit 1; }
+  case $STACK in
+  full) SA16=$M16; SA10=$M10;;
+  light)  # hard links to the five sources of the light stack, in both block widths
+    SA16=$R/sa16_light; SA10=$R/sa10_light
+    if [ ! -e $R/SOURCES_LIGHT ]; then
+      rm -rf $SA16 $SA10; mkdir -p $SA16 $SA10
+      for p in clinvar gnomad dbsnp revel alphamissense; do ln $M16/$p* $SA16/ && ln $M10/$p* $SA10/ || exit 1; done
+      touch $R/SOURCES_LIGHT
+    fi;;
+  vanilla) SA16=""; SA10="";;
+  esac
+  SAF=${SA16:+--sa-dir $SA16}
   anno() {
     bcftools view ${4:+-R $4 --regions-overlap pos} $1 -Ov | env RAYON_NUM_THREADS=$3 $FV annotate --input - --output - --output-format vcf \
-      --transcript-cache $TC --fasta $FA --hgvs --no-progress --sa-dir $M16 2> $R/anno.$$.err | bcftools view -Ob -o $2 -W --threads 8
+      --transcript-cache $TC --fasta $FA --hgvs --no-progress $SAF 2> $R/anno.$$.err | bcftools view -Ob -o $2 -W --threads 8
   }
   mkcache() {  # name annotated [sa-dir for the misses]
-    local ROOT=$W/caches/$1 C=$W/caches/$1/cache/$1 SA=${3:-$M16}
+    local ROOT=$W/caches/$1 C=$W/caches/$1/cache/$1 SA=${3:-$SA16}
     rm -rf $ROOT; mkdir -p $C $ROOT/blueprint; cp -r $OLD/workflow $ROOT/
-    sed -e "s#--sa-dir /results/richness/sa/clinical_GRCh38#--sa-dir $SA#" $OLD/cache/$(basename $OLD)/annotation.yaml > $C/annotation.yaml
-    grep -q -- "--sa-dir $SA" $C/annotation.yaml || { echo "recipe not rewritten"; exit 1; }
+    sed -e "s#--sa-dir /results/richness/sa/clinical_GRCh38#${SA:+--sa-dir $SA}#" $OLD/cache/$(basename $OLD)/annotation.yaml > $C/annotation.yaml
+    if [ -n "$SA" ]; then grep -q -- "--sa-dir $SA " $C/annotation.yaml; else ! grep -q -- "--sa-dir" $C/annotation.yaml; fi \
+      || { echo "recipe not rewritten"; exit 1; }
     sed "s#^temp_dir:.*#temp_dir: $W/tmp#" $OLD/cache/$(basename $OLD)/params.snapshot.yaml > $C/params.snapshot.yaml
     ln -f $2 $C/vcfcache_annotated.bcf; ln -f $2.csi $C/vcfcache_annotated.bcf.csi
   }
-  ARMS="af001 af001_n10 cohort cohort_n10 rerun";;
+  ARMS="af001 af001_n10 cohort cohort_n10 rerun"; [ $STACK = vanilla ] && ARMS="af001 cohort rerun";;
 veprs)
   VR=/results/veprs05/dist/vep-0.5.0-x86_64-unknown-linux-gnu/vep-0.5.0-x86_64-unknown-linux-gnu/vep
   JC=/results/veprs/json_cache/GRCh38_native_20261023
@@ -77,9 +99,11 @@ veprs)
   G=""; for f in AF AC AN nhomalt AF_afr AF_amr AF_asj AF_eas AF_fin AF_mid AF_nfe AF_remaining AF_sas; do G="$G,gnomAD_$f"; done
   PL="--plugin dbNSFP,$T/clinvar.tsv.gz,CV_CLNSIG,CV_REVSTAT,CV_CLNDN --plugin dbNSFP,$T/gnomad.tsv.gz$G --plugin dbNSFP,$T/dbsnp.tsv.gz,dbSNP_RS"
   PL="$PL --plugin REVEL,file=$D/new_tabbed_revel_grch38.tsv.gz --plugin AlphaMissense,$D/AlphaMissense_hg38.tsv.gz"
+  PLL=$PL   # the light stack ends here
   PL="$PL --plugin SpliceAI,snv=$T/spliceai_snv.vcf.gz,indel=$T/spliceai_indel.vcf.gz --plugin dbNSFP,$T/phylop.tsv.gz,PhyloP"
   PL="$PL --plugin dbNSFP,$T/trackA.tsv.gz,TrackA_P,TrackA_Q --plugin dbNSFP,$T/trackB.tsv.gz,TrackB_P,TrackB_Q"
   PL="$PL --plugin pLI,$D/pLI_values.txt --plugin LoFtool,$D/LoFtool_scores.txt --plugin GWAS,file=$D/gwas-catalog-download-associations-alt-full.tsv"
+  case $STACK in light) PL=$PLL;; vanilla) PL="";; esac
   FLAGS="--hgvs --fasta $FA $PL"
   anno() {
     bcftools view ${4:+-R $4 --regions-overlap pos} $1 -Ov | $VR --assembly GRCh38 --json_cache $JC --fork $3 --vcf --no_stats --format vcf \
@@ -116,7 +140,7 @@ vep116)
     FORKS=$3; . $CM/vep116_stack.sh
     bcftools view ${4:+-R $4 --regions-overlap pos} $1 -Ov | $VEP $VFLAGS -i STDIN -o STDOUT 2> $R/anno.$$.err | bcftools view -Ob1 -W --threads 8 -o $2
   }
-  if [ ! -e $R/GWAS ]; then   # the GWAS plugin writes its processed file into --dir on first use
+  if [ $STACK = full ] && [ ! -e $R/GWAS ]; then   # the GWAS plugin writes its processed file into --dir on first use
     bcftools view -r chr22:20000000-20020000 $BP -Ob -W -o $R/h.bcf
     anno $R/h.bcf $R/h.out.bcf 1 && [ $(bcftools index -n $R/h.out.bcf) = $(bcftools index -n $R/h.bcf) ] && touch $R/GWAS \
       || { echo "GWAS priming failed"; tail -5 $R/anno.*.err; exit 1; }
@@ -192,14 +216,22 @@ Y
 *) echo "unknown annotator $AN"; exit 1;;
 esac
 
+if [ $MODE = test ]; then   # test <chr:from-to>: annotate that stretch of the blueprint, show the annotation fields
+  o=$R/c40test$SX.bcf; s=$(date +%s)
+  anno $BP $o 8 <(echo "$4" | tr ':-' '\t\t') || { echo "FAILED test"; tail -n 5 $R/anno.$$.err; exit 1; }
+  echo "records: $(bcftools index -n $o) of $(bcftools view -H -r $4 $BP | wc -l), $(( $(date +%s) - s ))s"
+  bcftools view -h $o | grep -o '^##INFO=<ID=[^,]*' | cut -d= -f3 | tr '\n' ' '; echo
+  bcftools view -h $o | grep -o 'ID=\(CSQ\|ANN\),.*Format: [^"]*' | sed 's/.*Format: //' | tr '|' '\n' | grep -vxE "Allele|Consequence|IMPACT|SYMBOL|Gene|Feature_type|Feature|BIOTYPE|EXON|INTRON|HGVSc|HGVSp|cDNA_position|CDS_position|Protein_position|Amino_acids|Codons|Existing_variation|DISTANCE|STRAND|FLAGS|SYMBOL_SOURCE|HGNC_ID|HGVS_OFFSET|Annotation|Annotation_Impact|Gene_Name|Gene_ID|Feature_Type|Feature_ID|Transcript_BioType|Rank|HGVS.c|HGVS.p|cDNA.pos / cDNA.length|CDS.pos / CDS.length|AA.pos / AA.length|Distance|ERRORS / WARNINGS / INFO" | tr '\n' ' '; echo
+  rm -f $o*; echo DONE; exit 0
+fi
 if [ $MODE = part ]; then
   S=$4; K=$5; IN=$(input $S); RG=$PR/$S-$K.regions; test -e $RG || { echo "no $RG"; exit 1; }
   [ -e $(partdir $S)/$S-$K.bcf.csi ] && { echo "part $S-$K exists"; exit 0; }
-  s=$(date +%s); anno $IN $R/c40.$S-$K.bcf 16 $RG || { echo "FAILED part $S-$K"; tail -n 5 $R/anno.$$.err; exit 1; }
-  e=$(( $(date +%s) - s )); n=$(bcftools index -n $R/c40.$S-$K.bcf)
+  s=$(date +%s); anno $IN $R/c40$SX.$S-$K.bcf 16 $RG || { echo "FAILED part $S-$K"; tail -n 5 $R/anno.$$.err; exit 1; }
+  e=$(( $(date +%s) - s )); n=$(bcftools index -n $R/c40$SX.$S-$K.bcf)
   want=$(bcftools view -H -R $RG --regions-overlap pos $IN | wc -l)
   [ "$n" = "$want" ] || { echo "FAILED part $S-$K: $n of $want records"; exit 1; }
-  cp $R/c40.$S-$K.bcf $PA/$S-$K.bcf && cp $R/c40.$S-$K.bcf.csi $PA/$S-$K.bcf.csi && rm -f $R/c40.$S-$K.bcf* \
+  cp $R/c40$SX.$S-$K.bcf $PA/$S-$K.bcf && cp $R/c40$SX.$S-$K.bcf.csi $PA/$S-$K.bcf.csi && rm -f $R/c40$SX.$S-$K.bcf* \
     && log "part $S-$K: $n records, ${e}s" && echo -e "$S-$K\t$n\t$e\t$(hostname)" > $PA/$S-$K.tsv
   echo DONE; exit 0
 fi
@@ -210,7 +242,7 @@ IN=$(awk -F'\t' -v s=$SAMPLE '$2 == s && $5 == "GRCh38" {print $6}' $PR/samples.
 for s in bp new extra; do for f in $PR/$s-*.regions; do b=$(basename ${f%.regions})
   test -e $(partdir $s)/$b.bcf.csi || { echo "missing part $b"; exit 1; }; done; done
 # ---- caches: the blueprint, the annotated sites beyond it and the cohort cache, once per node ----
-L=$R/c40; mkdir -p $L
+L=$R/c40$SX; mkdir -p $L
 if [ ! -e $L/c_cohort.bcf.csi ]; then
   j() { local s=$1 o=$2; bcftools concat $(ls $(partdir $s)/$s-*.bcf | sort -t- -k2,2n) -Ob -W -o $o --threads 8; }
   j bp $L/c_af001.bcf && j new $L/a_new.bcf && j extra $L/a_extra.bcf || { echo "FAILED join"; exit 1; }
@@ -223,7 +255,7 @@ if [ ! -e $L/c_cohort.bcf.csi ]; then
   rm -f $L/a_new.bcf* $L/a_extra.bcf*
   log "caches: blueprint $(bcftools index -n $L/c_af001.bcf), beyond it $(bcftools index -n $L/a_all.bcf), of the training genomes $(bcftools index -n $L/a_train.bcf)"
 fi
-W=$R/c40_$SAMPLE; rm -rf $W; mkdir -p $W/tmp; cd $W
+W=$R/c40${SX}_$SAMPLE; rm -rf $W; mkdir -p $W/tmp; cd $W
 bcftools view $IN -Ob1 -W --threads 8 -o in.bcf
 # rerun: the cohort cache plus the genome's own sites beyond it
 bcftools concat -a -d exact $PR/train.bcf $PR/sites/$SAMPLE.bcf -Ob -W -o ts.bcf 2> /dev/null
@@ -231,7 +263,7 @@ bcftools isec -n=2 -w1 -c none $L/a_all.bcf ts.bcf -Ob -o a_rerun.bcf 2> /dev/nu
 bcftools concat -a $L/c_af001.bcf a_rerun.bcf -Ob -W -o c_rerun.bcf --threads 8 2> /dev/null
 for k in af001 cohort; do ln -f $L/c_$k.bcf c_$k.bcf; ln -f $L/c_$k.bcf.csi c_$k.bcf.csi; done
 for k in af001 cohort rerun; do mkcache $k $W/c_$k.bcf; done
-[ $AN = fastvep ] && for k in af001 cohort; do mkcache ${k}_n10 $W/c_$k.bcf $M10; done
+[ $AN = fastvep ] && [ -n "$SA10" ] && for k in af001 cohort; do mkcache ${k}_n10 $W/c_$k.bcf $SA10; done
 log "caches of $SAMPLE: cohort $(bcftools index -n c_cohort.bcf), rerun $(bcftools index -n c_rerun.bcf) records"
 # ---- runs ------------------------------------------------------------------
 N=$(bcftools index -n in.bcf)
