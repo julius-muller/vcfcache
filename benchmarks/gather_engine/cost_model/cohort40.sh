@@ -24,6 +24,11 @@
 #   vanilla  the annotator alone, with the same flags (fastVEP and vep-rs --hgvs, VEP --hgvs, SnpEff
 #            with its database).
 # light and vanilla annotate all their cache parts themselves and write to /results/cohort40/<an>_<stack>.
+# Scaling (measure mode only; scale_submit.sh): CORES=<n> confines every timed run (cached and direct)
+# to cores 0..n-1 (taskset) and sets the threads of the annotator (fastVEP rayon threads, VEP and vep-rs
+# forks) and of bcftools to n, as on a machine with n cores; the memory limit comes from Slurm (--mem,
+# enforced by cgroups on ITCCdev). SCALE=<tag> writes to /results/scale/<an>/<tag>/wgs_<sample>, and
+# SCALE_ARMS replaces the cached arms.
 # Usage: [STACK=light|vanilla] cohort40.sh <deployment> <fastvep|veprs|vep116|snpeff> part <bp|new|extra> <k> | measure <sample> | test <chr:from-to>
 set -uo pipefail
 DEP=$1; AN=$2; MODE=$3
@@ -215,6 +220,7 @@ Y
   ARMS="af001 cohort rerun";;
 *) echo "unknown annotator $AN"; exit 1;;
 esac
+ARMS=${SCALE_ARMS:-$ARMS}
 
 if [ $MODE = test ]; then   # test <chr:from-to>: annotate that stretch of the blueprint, show the annotation fields
   o=$R/c40test$SX.bcf; s=$(date +%s)
@@ -237,7 +243,7 @@ if [ $MODE = part ]; then
 fi
 
 [ $MODE = measure ] || { echo "unknown mode $MODE"; exit 1; }
-SAMPLE=$4; OUT=$A/wgs_$SAMPLE; mkdir -p $OUT
+SAMPLE=$4; OUT=$A/wgs_$SAMPLE; [ -n "${SCALE:-}" ] && OUT=/results/scale/$AN/$SCALE/wgs_$SAMPLE; mkdir -p $OUT
 IN=$(awk -F'\t' -v s=$SAMPLE '$2 == s && $5 == "GRCh38" {print $6}' $PR/samples.tsv); test -n "$IN" || { echo "unknown sample $SAMPLE"; exit 1; }
 for s in bp new extra; do for f in $PR/$s-*.regions; do b=$(basename ${f%.regions})
   test -e $(partdir $s)/$b.bcf.csi || { echo "missing part $b"; exit 1; }; done; done
@@ -264,6 +270,11 @@ bcftools concat -a $L/c_af001.bcf a_rerun.bcf -Ob -W -o c_rerun.bcf --threads 8 
 for k in af001 cohort; do ln -f $L/c_$k.bcf c_$k.bcf; ln -f $L/c_$k.bcf.csi c_$k.bcf.csi; done
 for k in af001 cohort rerun; do mkcache $k $W/c_$k.bcf; done
 [ $AN = fastvep ] && [ -n "$SA10" ] && for k in af001 cohort; do mkcache ${k}_n10 $W/c_$k.bcf $SA10; done
+if [ -n "${CORES:-}" ]; then   # threads of every cache recipe (the direct run uses af001's) = CORES
+  for f in $W/caches/*/cache/*/params.snapshot.yaml; do
+    sed -i -e "s/^threads:.*/threads: $CORES/" -e "s/^rayon_threads:.*/rayon_threads: $CORES/" $f; done
+  log "confined to cores 0-$((CORES - 1)): $(grep -h "threads:" $W/caches/af001/cache/af001/params.snapshot.yaml | tr '\n' ' ')"
+fi
 log "caches of $SAMPLE: cohort $(bcftools index -n c_cohort.bcf), rerun $(bcftools index -n c_rerun.bcf) records"
 # ---- runs ------------------------------------------------------------------
 N=$(bcftools index -n in.bcf)
@@ -274,7 +285,7 @@ vc() {  # arm cache [--uncached]: wall, misses, peak memory in use on the node; 
   rm -rf st $o*
   (while :; do awk '/MemAvailable/ {print $2}' /proc/meminfo; sleep 2; done) > mem.$1 & local mp=$!
   local s=$(date +%s.%N)
-  env PYTHONPATH=$DEP $PY -c "from vcfcache.cli import main; main()" annotate -a $C -i in.bcf -o $o \
+  ${CORES:+taskset -c 0-$((CORES - 1))} env PYTHONPATH=$DEP $PY -c "from vcfcache.cli import main; main()" annotate -a $C -i in.bcf -o $o \
     -y $C/params.snapshot.yaml --statistics light --stats-dir st -v ${3:-} > log.$1.txt 2>&1 || { kill $mp; echo "FAILED $1"; tail -n 5 log.$1.txt; return 1; }
   local e=$(echo "$(date +%s.%N) - $s" | bc); kill $mp
   local miss=$(grep -ho "missing_variants: [0-9]*" -r st | head -1 | cut -d' ' -f2)
