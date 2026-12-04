@@ -1,0 +1,15 @@
+annotator	cache	miss_width	genomes	direct_prod	direct_dev	cached_prod	cached_dev	speedup_prod	speedup_dev	dev_faster_direct	dev_faster_cached
+fastVEP 0.5.0	gnomAD AF>=1%	65 kb	6	697.60	264.10	373.10	195.85	1.95	1.36	2.63	1.87
+fastVEP 0.5.0	gnomAD AF>=1%	1 kb	6	697.60	264.10	200.15	100.45	3.26	2.59	2.63	1.98
+fastVEP 0.5.0	cohort	65 kb	6	697.60	264.10	371.10	192.35	1.86	1.38	2.63	1.89
+fastVEP 0.5.0	cohort	1 kb	6	697.60	264.10	185.90	94.00	3.54	2.77	2.63	1.97
+fastVEP 0.5.0	rerun (all hits)	-	6	697.60	264.10	62.15	36.20	11.17	7.26	2.63	1.71
+vep-rs 0.5.0	gnomAD AF>=1%	-	6	2859.20	1185.95	444.10	233.50	6.46	5.08	2.41	1.91
+vep-rs 0.5.0	cohort	-	6	2859.20	1185.95	326.70	181.75	8.81	6.54	2.41	1.80
+vep-rs 0.5.0	rerun (all hits)	-	6	2859.20	1185.95	48.90	28.40	58.87	42.93	2.41	1.76
+Ensembl VEP 116.3	gnomAD AF>=1%	-	6	15069.95	8020.80	1371.40	717.80	10.76	10.85	1.84	1.87
+Ensembl VEP 116.3	cohort	-	6	15069.95	8020.80	985.05	506.15	15.01	15.38	1.84	1.88
+Ensembl VEP 116.3	rerun (all hits)	-	6	15069.95	8020.80	62.45	31.60	241.39	255.30	1.84	1.99
+SnpEff 5.4c	gnomAD AF>=1%	-	6	6022.50	3120.05	853.40	445.25	7.07	6.79	1.94	1.85
+SnpEff 5.4c	cohort	-	6	6022.50	3120.05	722.40	391.90	8.29	7.71	1.94	1.84
+SnpEff 5.4c	rerun (all hits)	-	6	6022.50	3120.05	116.25	63.85	53.55	50.12	1.94	1.82

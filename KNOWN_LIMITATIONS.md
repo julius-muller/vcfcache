@@ -55,8 +55,12 @@ A digest that tolerates both differences above, in a single streaming pass:
 ```bash
 # per-contig digest, combined in sorted contig order; within each CHROM+POS block
 # records are sorted, since a positional annotator may reorder those freely
+blocksort='function flush(i,j,t){for(i=2;i<=n;i++){t=b[i];for(j=i-1;j>=1&&b[j]>t;j--)b[j+1]=b[j];b[j+1]=t}
+  for(i=1;i<=n;i++)print b[i];n=0}
+{p=index($0,"\t");q=index(substr($0,p+1),"\t");k=substr($0,1,p+q);if(k!=pk){flush();pk=k};b[++n]=$0}
+END{flush()}'
 bcftools query -f '%CHROM\t%POS\t%REF\t%ALT\t%INFO/ANN\n' out.bcf \
-  | awk -f benchmarks/results/raw/blocksort.awk \
+  | awk "$blocksort" \
   | awk -v d="$tmp" '{ print >> (d"/"$1) }'
 for c in $(ls "$tmp" | sort); do printf '%s %s\n' "$c" "$(md5sum < "$tmp/$c" | cut -d' ' -f1)"; done | md5sum
 ```

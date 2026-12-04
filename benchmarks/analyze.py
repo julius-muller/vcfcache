@@ -1,0 +1,1025 @@
+#!/usr/bin/env python3
+"""Tables and figures from data/ (written by harvest.py) into results/.
+
+Checks first, for every genome run: all arms on one node, every cached output compared with the
+direct one and equal to it as far as the annotator allows (fastVEP, vep-rs: identical digest;
+Ensembl VEP: identical except HGNC_ID, a known VEP bug; SnpEff: identical up to INFO tag order),
+and the direct outputs of a genome equal across clusters and core counts. Then:
+
+  campaign_<scenario>_table.{tsv,md}, campaign_<scenario>_figure.{png,pdf}
+      40 genomes on ITCCprod: speed-up D / C per cache, against the ideal D / (R + m D)
+  calibration_table.{tsv,md}, calibration_figure.{png,pdf}
+      the same 6 genomes on ITCCprod (Intel Broadwell) and ITCCdev (AMD EPYC Rome)
+  scaling_table.{tsv,md}, scaling_figure.{png,pdf}
+      2 genomes on ITCCdev with 1-16 cores and with memory limits
+
+D = direct (uncached) time, C = cached time, R = rerun time (a cache holding all of the genome's
+variants: vcfcache's own cost), m = miss fraction.
+
+Usage: python benchmarks/analyze.py [--no-figure]
+"""
+
+from __future__ import annotations
+
+import csv
+import statistics as st
+import sys
+from collections import defaultdict
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+DATA, RES = HERE / "data", HERE / "results"
+ANNOTATORS = {
+    "fastvep": "fastVEP 0.5.0",
+    "veprs": "vep-rs 0.5.0",
+    "vep116": "Ensembl VEP 116.3",
+    "snpeff": "SnpEff 5.4c",
+}
+SOURCES = {
+    "full": {"fastvep": 11, "veprs": 11, "vep116": 11, "snpeff": 8},
+    "light": {"fastvep": 5, "veprs": 5, "vep116": 5, "snpeff": 3},
+    "vanilla": {"fastvep": 0, "veprs": 0, "vep116": 0, "snpeff": 0},
+}
+ARMS = {  # arm: (cache, block width of fastVEP's sources for the misses)
+    "af001": ("gnomAD AF>=1%", "65 kb"),
+    "af001_n10": ("gnomAD AF>=1%", "1 kb"),
+    "cohort": ("cohort", "65 kb"),
+    "cohort_n10": ("cohort", "1 kb"),
+    "rerun": ("rerun (all hits)", "-"),
+}
+ALLOWED = {
+    "records",
+    "identical",
+    "HGNC_ID only",
+    "HGNC_ID genes",
+    "identical (INFO tag order only)",
+}
+UNIT = (
+    "experiment",
+    "cluster",
+    "scenario",
+    "annotator",
+    "sample",
+    "cores",
+    "mem_gb",
+    "repeat",
+)
+
+
+def read(name: str) -> list[dict]:
+    """Rows of a tsv in data/ as dicts."""
+    with open(DATA / name, newline="") as f:
+        return list(csv.DictReader(f, delimiter="\t"))
+
+
+def med(xs) -> float:
+    """Median."""
+    return st.median(list(xs))
+
+
+# ---------------------------------------------------------------- loading and checks
+def units() -> dict[tuple, dict]:
+    """One entry per genome run (all arms of a genome in one job): key UNIT -> arm -> run."""
+    out: dict[tuple, dict] = defaultdict(dict)
+    for r in read("runs.tsv"):
+        k = tuple(r[c] for c in UNIT)
+        assert r["arm"] not in out[k], f"{k}: {r['arm']} twice"
+        ok = r["status"] == "ok"
+        out[k][r["arm"]] = dict(
+            status=r["status"],
+            n=int(r["records"]) if ok else 0,
+            miss=int(r["misses"]) if ok and r["misses"] != "NA" else None,
+            t=float(r["wall_s"]) if ok else float("nan"),
+            digest=r["digest"],
+            host=r["host"],
+            peak=float(r["peak_gb"]) if ok else float("nan"),
+        )
+    cmp: dict[tuple, list] = defaultdict(list)
+    for r in read("compare.tsv"):
+        cmp[tuple(r[c] for c in UNIT)].append(r)
+    for k, runs in out.items():
+        check(k, runs, cmp.get(k, []))
+    return dict(out)
+
+
+def check(k: tuple, runs: dict, cmp: list) -> None:
+    """Check one genome run: one node, every cached output compared and equal as allowed."""
+    an = k[3]
+    ok = {a: r for a, r in runs.items() if r["status"] == "ok"}
+    assert len({r["host"] for r in ok.values()}) == 1, f"{k}: several nodes"
+    if "uncached" not in ok:
+        assert k[0] == "scaling", f"{k}: no direct run"
+        return
+    cached = set(ok) - {"uncached"}
+    assert {r["arm"] for r in cmp} == cached, (
+        f"{k}: compared {sorted({r['arm'] for r in cmp})}"
+    )
+    rec: dict[str, int] = {}
+    same: dict[str, int] = defaultdict(int)
+    for r in cmp:
+        if an in ("fastvep", "veprs"):
+            assert r["category"] == "identical", f"{k}: {r}"
+            assert ok[r["arm"]]["digest"] == ok["uncached"]["digest"], (
+                f"{k}: {r['arm']} digest"
+            )
+        else:
+            assert r["category"] in ALLOWED, f"{k}: {r}"
+            if r["category"] == "records":
+                rec[r["arm"]] = int(r["value"])
+            elif r["category"] != "HGNC_ID genes":
+                same[r["arm"]] += int(r["value"])
+    assert all(rec[a] == same[a] == ok["uncached"]["n"] for a in rec), (
+        f"{k}: record counts"
+    )
+
+
+def direct_digests(u: dict) -> list[str]:
+    """Genomes whose direct output digest differs between jobs (clusters, core counts, repeats).
+    Ensembl VEP fills HGNC_ID depending on which variants share a fork (the known VEP bug), so its
+    direct outputs are compared only between runs with the same number of forks.
+    """
+    d: dict[tuple, set] = defaultdict(set)
+    for k, runs in u.items():
+        r = runs.get("uncached")
+        if r and r["status"] == "ok" and k[2] == "full":
+            forks = ("8" if k[0] != "scaling" else k[5]) if k[3] == "vep116" else ""
+            d[(k[3], k[4], forks)].add(r["digest"])
+    return [
+        f"{an} {s} {f}: {sorted(v)}"
+        for (an, s, f), v in sorted(d.items())
+        if len(v) > 1
+    ]
+
+
+def genomes() -> dict[str, dict]:
+    """data/genomes.tsv by sample."""
+    return {r["sample"]: r for r in read("genomes.tsv")}
+
+
+# ---------------------------------------------------------------- campaign
+def campaign_points(u: dict, scenario: str, experiment: str = "campaign") -> list[dict]:
+    """One point per annotator x genome x cached arm."""
+    g = genomes()
+    out = []
+    for k, runs in u.items():
+        if k[0] != experiment or k[2] != scenario:
+            continue
+        an, s = k[3], k[4]
+        assert {"uncached", "af001", "cohort", "rerun"} <= set(runs), (
+            f"{k}: arms {sorted(runs)}"
+        )
+        dt, rt = runs["uncached"]["t"], runs["rerun"]["t"]
+        for arm, r in runs.items():
+            if arm == "uncached":
+                continue
+            m = r["miss"] / r["n"]
+            out.append(
+                dict(
+                    an=an,
+                    sample=s,
+                    cohort=g[s]["cohort"],
+                    arm=arm,
+                    D=dt,
+                    R=rt,
+                    C=r["t"],
+                    m=m,
+                    n=r["n"],
+                    obs=dt / r["t"],
+                    ideal=dt / (rt + m * dt),
+                    ratio=(r["t"] - rt) / (m * dt) if m else float("nan"),
+                    peak=max(r["peak"], runs["uncached"]["peak"]),
+                )
+            )
+    return out
+
+
+def campaign_rows(pts: list[dict], scenario: str) -> list[dict]:
+    """Summary per annotator and cache: medians, IQR and range over genomes."""
+    out = []
+    for an, label in ANNOTATORS.items():
+        for arm, (cache, width) in ARMS.items():
+            g = [x for x in pts if x["an"] == an and x["arm"] == arm]
+            if not g:
+                continue
+            obs = [x["obs"] for x in g]
+            q = st.quantiles(obs, n=4) if len(obs) > 1 else [obs[0]] * 3
+            out.append(
+                dict(
+                    annotator=label,
+                    sources=SOURCES[scenario][an],
+                    cache=cache,
+                    miss_width=width if an == "fastvep" else "-",
+                    genomes=len(g),
+                    D=med(x["D"] for x in g),
+                    C=med(x["C"] for x in g),
+                    m=med(x["m"] for x in g),
+                    m_min=min(x["m"] for x in g),
+                    m_max=max(x["m"] for x in g),
+                    obs=med(obs),
+                    obs_min=min(obs),
+                    obs_max=max(obs),
+                    obs_q1=q[0],
+                    obs_q3=q[2],
+                    ideal=med(x["ideal"] for x in g),
+                    share=med(x["obs"] / x["ideal"] for x in g),
+                    ratio=med(x["ratio"] for x in g)
+                    if arm != "rerun"
+                    else float("nan"),
+                    kpgp=med(x["obs"] for x in g if x["cohort"] == "kpgp"),
+                    sgdp=med(x["obs"] for x in g if x["cohort"] == "sgdp"),
+                    peak=max(x["peak"] for x in g),
+                )
+            )
+    return out
+
+
+def write_campaign(rs: list[dict], pts: list[dict], scenario: str) -> None:
+    """Write campaign_<scenario>_table.{tsv,md}."""
+    head = [
+        "annotator",
+        "sources",
+        "cache",
+        "miss_width",
+        "genomes",
+        "direct_s",
+        "cached_s",
+        "miss_pct",
+        "miss_pct_min",
+        "miss_pct_max",
+        "speedup",
+        "speedup_q1",
+        "speedup_q3",
+        "speedup_min",
+        "speedup_max",
+        "speedup_kpgp",
+        "speedup_sgdp",
+        "ideal_speedup",
+        "share_of_ideal",
+        "cost_per_miss",
+        "peak_gb",
+    ]
+    lines = ["\t".join(head)]
+    md = [
+        f"# Campaign, {scenario} scenario: 40 whole genomes on ITCCprod",
+        "",
+        "| Annotator | Sources | Cache | Miss-step blocks | Direct (s) | Cached (s) | Misses (range) | "
+        "Speed-up | IQR | Range | KPGP | SGDP | Ideal | Share of ideal | Cost per miss |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    for r in rs:
+        ratio = "" if r["ratio"] != r["ratio"] else f"{r['ratio']:.2f}"
+        lines.append(
+            "\t".join(
+                map(
+                    str,
+                    [
+                        r["annotator"],
+                        r["sources"],
+                        r["cache"],
+                        r["miss_width"],
+                        r["genomes"],
+                        f"{r['D']:.0f}",
+                        f"{r['C']:.1f}",
+                        f"{100 * r['m']:.2f}",
+                        f"{100 * r['m_min']:.2f}",
+                        f"{100 * r['m_max']:.2f}",
+                        f"{r['obs']:.2f}",
+                        f"{r['obs_q1']:.2f}",
+                        f"{r['obs_q3']:.2f}",
+                        f"{r['obs_min']:.2f}",
+                        f"{r['obs_max']:.2f}",
+                        f"{r['kpgp']:.2f}",
+                        f"{r['sgdp']:.2f}",
+                        f"{r['ideal']:.2f}",
+                        f"{r['share']:.2f}",
+                        ratio,
+                        f"{r['peak']:.1f}",
+                    ],
+                )
+            )
+        )
+        mr = (
+            "0"
+            if r["m_max"] == 0
+            else f"{100 * r['m']:.1f}% ({100 * r['m_min']:.1f}-{100 * r['m_max']:.1f})"
+        )
+        md.append(
+            f"| {r['annotator']} | {r['sources']} | {r['cache']} | {r['miss_width']} | {r['D']:.0f} | "
+            f"{r['C']:.0f} | {mr} | **{r['obs']:.2f}x** | {r['obs_q1']:.2f}-{r['obs_q3']:.2f} | "
+            f"{r['obs_min']:.2f}-{r['obs_max']:.2f} | {r['kpgp']:.2f}x | {r['sgdp']:.2f}x | "
+            f"{r['ideal']:.1f}x | {100 * r['share']:.0f}% | {ratio + 'x' if ratio else '-'} |"
+        )
+    n = [x["n"] for x in pts if x["arm"] == "rerun"]
+    md += [
+        "",
+        f"40 whole genomes (20 KPGP, 20 SGDP; GRCh38; {min(n) / 1e6:.2f}-{max(n) / 1e6:.2f} M "
+        "variants), one run per arm, all arms of a genome on one node with the direct run last; "
+        "median over genomes, IQR and range. Caches: gnomAD v4.1 joint AF>=1% blueprint (18.9 M "
+        "sites); cohort = the blueprint plus 6 training genomes (3 KPGP, 3 SGDP, not among the 40); "
+        "rerun = a cache holding all of the genome's variants. Ideal = D / (R + m D) (every miss "
+        "costs what one variant costs in the direct run); cost per miss = (C - R) / (m D). peak_gb "
+        "(tsv): highest node memory in use in any run of the row.",
+    ]
+    (RES / f"campaign_{scenario}_table.tsv").write_text("\n".join(lines) + "\n")
+    (RES / f"campaign_{scenario}_table.md").write_text("\n".join(md) + "\n")
+
+
+# ---------------------------------------------------------------- calibration
+def calibration(u: dict) -> tuple[list[dict], list[dict]]:
+    """Pair calibration genomes with their campaign runs; write calibration_table.{tsv,md}."""
+    prod = {(x["an"], x["sample"], x["arm"]): x for x in campaign_points(u, "full")}
+    dev = campaign_points(u, "full", "calibration")
+    pairs = [dict(**x, prod=prod[(x["an"], x["sample"], x["arm"])]) for x in dev]
+    rows = []
+    for an, label in ANNOTATORS.items():
+        for arm, (cache, width) in ARMS.items():
+            g = [p for p in pairs if p["an"] == an and p["arm"] == arm]
+            if not g:
+                continue
+            rows.append(
+                dict(
+                    annotator=label,
+                    cache=cache,
+                    miss_width=width if an == "fastvep" else "-",
+                    genomes=len(g),
+                    direct_prod=med(p["prod"]["D"] for p in g),
+                    direct_dev=med(p["D"] for p in g),
+                    cached_prod=med(p["prod"]["C"] for p in g),
+                    cached_dev=med(p["C"] for p in g),
+                    speedup_prod=med(p["prod"]["obs"] for p in g),
+                    speedup_dev=med(p["obs"] for p in g),
+                    dev_faster_direct=med(p["prod"]["D"] / p["D"] for p in g),
+                    dev_faster_cached=med(p["prod"]["C"] / p["C"] for p in g),
+                )
+            )
+    head = list(rows[0])
+    tsv = ["\t".join(head)] + [
+        "\t".join(f"{r[h]:.2f}" if isinstance(r[h], float) else str(r[h]) for h in head)
+        for r in rows
+    ]
+    md = [
+        "# Calibration: the same 6 genomes on two CPU generations",
+        "",
+        "| Annotator | Cache | Miss-step blocks | Speed-up ITCCprod | Speed-up ITCCdev | "
+        "Direct (s) prod / dev | Cached (s) prod / dev | dev faster, direct | dev faster, cached |",
+        "|---|---|---|---|---|---|---|---|---|",
+    ]
+    md += [
+        f"| {r['annotator']} | {r['cache']} | {r['miss_width']} | {r['speedup_prod']:.2f}x | "
+        f"{r['speedup_dev']:.2f}x | {r['direct_prod']:.0f} / {r['direct_dev']:.0f} | "
+        f"{r['cached_prod']:.0f} / {r['cached_dev']:.0f} | {r['dev_faster_direct']:.2f}x | "
+        f"{r['dev_faster_cached']:.2f}x |"
+        for r in rows
+    ]
+    md += [
+        "",
+        "ITCCprod: Intel Xeon (Broadwell), ITCCdev: AMD EPYC (Rome); both 16 cores per node, "
+        "8 annotator threads, full scenario, one run per arm. Genomes: KPGP-00086, KPGP-00128, "
+        "LP6005442-DNA_B03, LP6005443-DNA_A07, LP6005677-DNA_G01, LP6005592-DNA_C05 (5.3-21% misses "
+        "against the AF>=1% cache). Medians over the 6 genomes.",
+    ]
+    (RES / "calibration_table.tsv").write_text("\n".join(tsv) + "\n")
+    (RES / "calibration_table.md").write_text("\n".join(md) + "\n")
+    return rows, pairs
+
+
+# ---------------------------------------------------------------- scaling
+def scaling(u: dict) -> list[dict]:
+    """Mean over repeats per annotator x genome x cores x memory limit x arm."""
+    acc: dict[tuple, list] = defaultdict(list)
+    for k, runs in u.items():
+        if k[0] != "scaling":
+            continue
+        for arm, r in runs.items():
+            acc[(k[3], k[4], int(k[5]), k[6], arm)].append(r)
+    rows = []
+    for (an, s, c, mem, arm), rs in acc.items():
+        ok = [r["t"] for r in rs if r["status"] == "ok"]
+        rows.append(
+            dict(
+                annotator=an,
+                sample=s,
+                cores=c,
+                mem_gb=mem,
+                arm=arm,
+                repeats=len(rs),
+                status="ok"
+                if len(ok) == len(rs)
+                else ",".join(sorted({r["status"] for r in rs})),
+                t=st.mean(ok) if ok else float("nan"),
+                t_min=min(ok, default=float("nan")),
+                t_max=max(ok, default=float("nan")),
+                peak=max(
+                    (r["peak"] for r in rs if r["status"] == "ok"), default=float("nan")
+                ),
+            )
+        )
+    by = {
+        (r["annotator"], r["sample"], r["cores"], r["mem_gb"], r["arm"]): r
+        for r in rows
+    }
+    for r in rows:
+        d = by.get((r["annotator"], r["sample"], r["cores"], r["mem_gb"], "uncached"))
+        r["speedup"] = d["t"] / r["t"] if d and r["arm"] != "uncached" else float("nan")
+    order = list(ANNOTATORS)
+    rows.sort(
+        key=lambda r: (
+            order.index(r["annotator"]),
+            r["sample"],
+            r["mem_gb"] != "NA",
+            r["mem_gb"].zfill(3),
+            r["cores"],
+            r["arm"],
+        )
+    )
+    head = [
+        "annotator",
+        "sample",
+        "cores",
+        "mem_gb",
+        "arm",
+        "repeats",
+        "status",
+        "wall_s",
+        "wall_min",
+        "wall_max",
+        "speedup",
+        "peak_gb",
+    ]
+    f = lambda v: "NA" if v != v else f"{v:.2f}"  # noqa: E731
+    tsv = ["\t".join(head)] + [
+        "\t".join(
+            [
+                r["annotator"],
+                r["sample"],
+                str(r["cores"]),
+                r["mem_gb"],
+                r["arm"],
+                str(r["repeats"]),
+                r["status"],
+                f(r["t"]),
+                f(r["t_min"]),
+                f(r["t_max"]),
+                f(r["speedup"]),
+                f(r["peak"]),
+            ]
+        )
+        for r in rows
+    ]
+    (RES / "scaling_table.tsv").write_text("\n".join(tsv) + "\n")
+    g = genomes()
+    md = ["# Scaling with cores and memory (ITCCdev)", ""]
+    for s in sorted({r["sample"] for r in rows}):
+        pct = 100 * int(g[s]["beyond_blueprint"]) / int(g[s]["sites"])
+        md += [
+            f"## {s} ({int(g[s]['sites']) / 1e6:.2f} M variants, {pct:.1f}% misses against the AF>=1% cache)",
+            "",
+            "| Annotator | Cores | Direct (s) | 1% cache (s) | 1% cache, misses at 1 kb (s) | Rerun (s) | "
+            "Speed-up 1% | Speed-up 1% at 1 kb | Speed-up rerun |",
+            "|---|---|---|---|---|---|---|---|---|",
+        ]
+        for an, label in ANNOTATORS.items():
+            for c in sorted(
+                {r["cores"] for r in rows if r["annotator"] == an and r["sample"] == s}
+            ):
+                x = {
+                    r["arm"]: r
+                    for r in rows
+                    if r["annotator"] == an
+                    and r["sample"] == s
+                    and r["cores"] == c
+                    and r["mem_gb"] == "NA"
+                }
+                if not x:
+                    continue
+                t = [
+                    f"{x[a]['t']:.0f}" if a in x else "-"
+                    for a in ("uncached", "af001", "af001_n10", "rerun")
+                ]
+                sp = [
+                    f"{x[a]['speedup']:.2f}x" if a in x else "-"
+                    for a in ("af001", "af001_n10", "rerun")
+                ]
+                md.append(f"| {label} | {c} | {' | '.join(t)} | {' | '.join(sp)} |")
+        md.append("")
+    md += [
+        "## Memory limits (16 cores, KPGP-00128)",
+        "",
+        "| Annotator | Limit | Direct | 1% cache | 1% cache, misses at 1 kb | Rerun |",
+        "|---|---|---|---|---|---|",
+    ]
+    for an, label in ANNOTATORS.items():
+        for mem in ["NA", "16", "8", "4"]:
+            x = {
+                r["arm"]: r
+                for r in rows
+                if r["annotator"] == an
+                and r["sample"] == "KPGP-00128"
+                and r["cores"] == 16
+                and r["mem_gb"] == mem
+            }
+            if not x or (mem == "NA" and an == "snpeff"):
+                continue
+            cells = [
+                "-"
+                if a not in x
+                else (
+                    f"{x[a]['t']:.0f} s"
+                    if x[a]["status"] == "ok"
+                    else x[a]["status"].replace("_", " ")
+                )
+                for a in ("uncached", "af001", "af001_n10", "rerun")
+            ]
+            md.append(
+                f"| {label} | {'none (node: 31 GB)' if mem == 'NA' else mem + ' GB'} | {' | '.join(cells)} |"
+            )
+    md += [
+        "",
+        "Every process of a run confined to the first n cores (taskset), annotator threads or forks "
+        "and bcftools threads set to n; memory: Slurm cgroup limit (page cache included). Times are "
+        "means over the repeats (KPGP-00128: 2 runs at every core count; their spread is in the tsv). "
+        "Arms of a job run in the order 1% cache, 1 kb, rerun, direct; fastVEP's rerun at 8 GB was "
+        "killed right after the 1 kb run (probably by its leftover processes): alone it fits in 4 GB.",
+    ]
+    (RES / "scaling_table.md").write_text("\n".join(md) + "\n")
+    return rows
+
+
+# ---------------------------------------------------------------- figures
+BLUE, ORANGE, AQUA, GREY, VIOLET, YELLOW = (
+    "#2a78d6",
+    "#eb6834",
+    "#1baf7a",
+    "#8a8984",
+    "#7a4fc4",
+    "#f2a600",
+)
+INK, INK2, GRID, SURFACE = "#0b0b0b", "#52514e", "#e4e3df", "#fcfcfb"
+COLOUR = {"fastvep": BLUE, "veprs": AQUA, "vep116": VIOLET, "snpeff": YELLOW}
+
+
+def plt_setup():
+    """Import matplotlib (headless) with the shared style."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    plt.rcParams.update(
+        {
+            "font.family": "DejaVu Sans",
+            "font.size": 8.5,
+            "axes.edgecolor": INK2,
+            "axes.labelcolor": INK,
+            "xtick.color": INK2,
+            "ytick.color": INK2,
+            "axes.linewidth": 0.8,
+        }
+    )
+    return plt
+
+
+def style(ax) -> None:
+    """Shared axis style."""
+    ax.grid(True, color=GRID, lw=0.6, zorder=0)
+    ax.set_axisbelow(True)
+    ax.minorticks_off()
+    ax.set_facecolor(SURFACE)
+    for s in ("top", "right"):
+        ax.spines[s].set_visible(False)
+
+
+def logticks(ax, lo: float, hi: float, axis: str = "y") -> None:
+    """Speed-up ticks (1x, 2x, ...) within [lo, hi]."""
+    ticks = [
+        t
+        for t in [1, 2, 3, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000]
+        if lo <= t <= hi
+    ]
+    (ax.set_yticks if axis == "y" else ax.set_xticks)(ticks, [f"{t}x" for t in ticks])
+
+
+def save(fig, name: str) -> None:
+    """Write a figure as png and pdf."""
+    for ext in ("png", "pdf"):
+        fig.savefig(RES / f"{name}.{ext}", dpi=300, facecolor=SURFACE)
+
+
+def campaign_figure(pts: list[dict], scenario: str) -> None:
+    """Speed-up against miss rate per genome, one panel per annotator."""
+    plt = plt_setup()
+    from matplotlib.lines import Line2D
+
+    fig, axes = plt.subplots(1, 4, figsize=(13, 4.2), sharex=True, facecolor=SURFACE)
+    xmax = 100 * max(x["m"] for x in pts) * 1.05
+    for ax, (an, label) in zip(axes, ANNOTATORS.items(), strict=True):
+        g = [x for x in pts if x["an"] == an]
+        rd = med(x["R"] / x["D"] for x in g if x["arm"] == "rerun")
+        ms = [i / 200 * xmax / 100 for i in range(201)]
+        ax.plot(
+            [100 * m for m in ms],
+            [1 / (rd + m) for m in ms],
+            color=INK2,
+            lw=1,
+            ls=(0, (4, 3)),
+            zorder=1,
+        )
+        for arm, mk in [
+            ("af001", "o"),
+            ("cohort", "s"),
+            ("af001_n10", "o"),
+            ("cohort_n10", "s"),
+            ("rerun", "^"),
+        ]:
+            p = [x for x in g if x["arm"] == arm]
+            c = ORANGE if arm.endswith("_n10") else COLOUR[an]
+            filled = arm.startswith("cohort") or arm == "rerun"
+            ax.scatter(
+                [100 * x["m"] for x in p],
+                [x["obs"] for x in p],
+                s=22,
+                marker=mk,
+                zorder=3,
+                facecolor=c if filled else SURFACE,
+                edgecolor=c,
+                linewidth=1.1,
+                alpha=0.9,
+            )
+        ax.set_yscale("log")
+        top = max(x["obs"] for x in g) * 1.6
+        ax.set_ylim(1, top)
+        logticks(ax, 1, top)
+        ax.set_xlim(-0.5, xmax)
+        style(ax)
+        d = med(x["D"] for x in g if x["arm"] == "rerun")
+        ax.set_title(
+            f"{label}\n{SOURCES[scenario][an]} sources, direct {d / 60:.0f} min (median)",
+            loc="left",
+            fontsize=9,
+            color=INK,
+        )
+        ax.set_xlabel("Misses (% of the genome's variants)")
+    axes[0].set_ylabel("Speed-up over direct annotation  D / C")
+    h = [
+        Line2D(
+            [],
+            [],
+            ls="",
+            marker="o",
+            ms=6,
+            mfc=SURFACE,
+            mec=INK2,
+            mew=1.1,
+            label="gnomAD AF≥1% cache",
+        ),
+        Line2D(
+            [],
+            [],
+            ls="",
+            marker="s",
+            ms=6,
+            mfc=INK2,
+            mec=INK2,
+            label="cohort cache (+6 genomes)",
+        ),
+        Line2D(
+            [],
+            [],
+            ls="",
+            marker="^",
+            ms=6,
+            mfc=INK2,
+            mec=INK2,
+            label="rerun (all hits)",
+        ),
+        Line2D(
+            [],
+            [],
+            ls="",
+            marker="o",
+            ms=6,
+            mfc=ORANGE,
+            mec=ORANGE,
+            label="fastVEP, misses at 1 kb",
+        ),
+        Line2D(
+            [],
+            [],
+            color=INK2,
+            lw=1,
+            ls=(0, (4, 3)),
+            label="ideal: a miss costs one direct variant",
+        ),
+    ]
+    fig.legend(
+        handles=h,
+        loc="lower center",
+        ncol=5,
+        frameon=False,
+        fontsize=7.6,
+        labelcolor=INK,
+        bbox_to_anchor=(0.5, -0.01),
+    )
+    fig.suptitle(
+        f"{scenario.capitalize()} scenario, 40 whole genomes (20 KPGP, 20 SGDP): speed-up against "
+        "miss rate, one point per genome and cache",
+        x=0.01,
+        ha="left",
+        fontsize=10,
+        color=INK,
+        fontweight="bold",
+    )
+    fig.tight_layout(rect=(0, 0.06, 1, 0.97), w_pad=1.5)
+    save(fig, f"campaign_{scenario}_figure")
+
+
+def calibration_figure(pairs: list[dict]) -> None:
+    """Speed-up on ITCCdev against ITCCprod, per genome and cache."""
+    plt = plt_setup()
+    from matplotlib.lines import Line2D
+
+    fig, axes = plt.subplots(1, 4, figsize=(13, 3.9), facecolor=SURFACE)
+    for ax, (an, label) in zip(axes, ANNOTATORS.items(), strict=True):
+        g = [p for p in pairs if p["an"] == an]
+        lo = min(min(p["obs"], p["prod"]["obs"]) for p in g) / 1.3
+        hi = max(max(p["obs"], p["prod"]["obs"]) for p in g) * 1.3
+        ax.plot([lo, hi], [lo, hi], color=INK2, lw=1, ls=(0, (4, 3)), zorder=1)
+        for arm, mk in [
+            ("af001", "o"),
+            ("cohort", "s"),
+            ("af001_n10", "o"),
+            ("cohort_n10", "s"),
+            ("rerun", "^"),
+        ]:
+            p = [x for x in g if x["arm"] == arm]
+            c = ORANGE if arm.endswith("_n10") else COLOUR[an]
+            filled = arm.startswith("cohort") or arm == "rerun"
+            ax.scatter(
+                [x["prod"]["obs"] for x in p],
+                [x["obs"] for x in p],
+                s=24,
+                marker=mk,
+                zorder=3,
+                facecolor=c if filled else SURFACE,
+                edgecolor=c,
+                linewidth=1.1,
+            )
+        ax.set_xscale("log")
+        ax.set_yscale("log")
+        ax.set_xlim(lo, hi)
+        ax.set_ylim(lo, hi)
+        logticks(ax, lo, hi)
+        logticks(ax, lo, hi, "x")
+        style(ax)
+        f = med(p["prod"]["D"] / p["D"] for p in g if p["arm"] == "rerun")
+        ax.set_title(
+            f"{label}\ndirect run {f:.1f}x faster on EPYC",
+            loc="left",
+            fontsize=9,
+            color=INK,
+        )
+        ax.set_xlabel("Speed-up on ITCCprod (Broadwell)")
+    axes[0].set_ylabel("Speed-up on ITCCdev (EPYC Rome)")
+    h = [
+        Line2D(
+            [],
+            [],
+            ls="",
+            marker="o",
+            ms=6,
+            mfc=SURFACE,
+            mec=INK2,
+            mew=1.1,
+            label="gnomAD AF≥1% cache",
+        ),
+        Line2D(
+            [], [], ls="", marker="s", ms=6, mfc=INK2, mec=INK2, label="cohort cache"
+        ),
+        Line2D(
+            [],
+            [],
+            ls="",
+            marker="^",
+            ms=6,
+            mfc=INK2,
+            mec=INK2,
+            label="rerun (all hits)",
+        ),
+        Line2D(
+            [],
+            [],
+            ls="",
+            marker="o",
+            ms=6,
+            mfc=ORANGE,
+            mec=ORANGE,
+            label="fastVEP, misses at 1 kb",
+        ),
+        Line2D([], [], color=INK2, lw=1, ls=(0, (4, 3)), label="same speed-up on both"),
+    ]
+    fig.legend(
+        handles=h,
+        loc="lower center",
+        ncol=5,
+        frameon=False,
+        fontsize=7.6,
+        labelcolor=INK,
+        bbox_to_anchor=(0.5, -0.01),
+    )
+    fig.suptitle(
+        "Same 6 genomes, two CPU generations: speed-up of each cache, one point per genome",
+        x=0.01,
+        ha="left",
+        fontsize=10,
+        color=INK,
+        fontweight="bold",
+    )
+    fig.tight_layout(rect=(0, 0.07, 1, 0.97), w_pad=1.5)
+    save(fig, "calibration_figure")
+
+
+def scaling_figure(rows: list[dict]) -> None:
+    """Wall time and speed-up against cores, one column per annotator."""
+    plt = plt_setup()
+    from matplotlib.lines import Line2D
+
+    samples = sorted({r["sample"] for r in rows}, key=lambda s: s != "KPGP-00128")
+    fig, axes = plt.subplots(2, 4, figsize=(13, 7), facecolor=SURFACE)
+    arms = [
+        ("uncached", INK2, "-"),
+        ("af001", None, "-"),
+        ("af001_n10", ORANGE, "-"),
+        ("rerun", None, (0, (4, 3))),
+    ]
+    for j, (an, label) in enumerate(ANNOTATORS.items()):
+        g = [r for r in rows if r["annotator"] == an and r["mem_gb"] == "NA"]
+        ax = axes[0, j]
+        for arm, c, ls in arms:
+            p = sorted(
+                (r for r in g if r["arm"] == arm and r["sample"] == samples[0]),
+                key=lambda r: r["cores"],
+            )
+            if p:
+                ax.plot(
+                    [r["cores"] for r in p],
+                    [r["t"] for r in p],
+                    color=c or COLOUR[an],
+                    ls=ls,
+                    lw=1.6,
+                    marker="o",
+                    ms=4,
+                    zorder=3,
+                )
+        ax.set_xscale("log", base=2)
+        ax.set_yscale("log")
+        ts = [r["t"] for r in g if r["sample"] == samples[0] and r["t"] == r["t"]]
+        ticks = [
+            t
+            for t in [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000]
+            if min(ts) / 1.3 <= t <= max(ts) * 1.3
+        ]
+        ax.set_yticks(ticks, [f"{t:,}" for t in ticks])
+        ax.set_ylim(min(ts) / 1.3, max(ts) * 1.3)
+        ax.set_title(
+            f"{label}\nwall time, {samples[0]}", loc="left", fontsize=9, color=INK
+        )
+        ax.set_ylabel("Wall time (s)" if j == 0 else "")
+        ax = axes[1, j]
+        for s, ls in zip(samples, ["-", (0, (2, 2))], strict=False):
+            for arm, c, _ls in arms[1:]:
+                p = sorted(
+                    (r for r in g if r["arm"] == arm and r["sample"] == s),
+                    key=lambda r: r["cores"],
+                )
+                if p:
+                    ax.plot(
+                        [r["cores"] for r in p],
+                        [r["speedup"] for r in p],
+                        color=c or COLOUR[an],
+                        ls=ls,
+                        lw=1.6,
+                        marker="^" if arm == "rerun" else "o",
+                        ms=4,
+                        zorder=3,
+                    )
+            if s == samples[0]:
+                for arm, _c, _ls in arms[1:]:
+                    p = [
+                        r
+                        for r in g
+                        if r["arm"] == arm and r["sample"] == s and r["cores"] == 16
+                    ]
+                    if p:
+                        ax.annotate(
+                            "rerun"
+                            if arm == "rerun"
+                            else ("1 kb" if arm.endswith("n10") else "1%"),
+                            (16, p[0]["speedup"]),
+                            xytext=(5, 0),
+                            textcoords="offset points",
+                            va="center",
+                            fontsize=7.5,
+                            color=INK2,
+                        )
+        ax.set_xscale("log", base=2)
+        ax.set_yscale("log")
+        sp = [r["speedup"] for r in g if r["speedup"] == r["speedup"]]
+        logticks(ax, 1, max(sp) * 1.3)
+        ax.set_ylim(min(1, min(sp) / 1.2), max(sp) * 1.3)
+        ax.set_title("speed-up over direct", loc="left", fontsize=9, color=INK)
+        ax.set_ylabel("Speed-up  D / C" if j == 0 else "")
+        for a in axes[:, j]:
+            a.set_xticks([1, 2, 4, 8, 16], ["1", "2", "4", "8", "16"])
+            a.set_xlim(0.8, 26)
+            a.set_xlabel("Cores")
+            style(a)
+    h = [
+        Line2D([], [], color=INK2, lw=1.6, marker="o", ms=4, label="direct"),
+        Line2D([], [], color=INK, lw=1.6, marker="o", ms=4, label="gnomAD AF≥1% cache"),
+        Line2D(
+            [],
+            [],
+            color=ORANGE,
+            lw=1.6,
+            marker="o",
+            ms=4,
+            label="fastVEP, misses at 1 kb",
+        ),
+        Line2D(
+            [],
+            [],
+            color=INK,
+            lw=1.6,
+            ls=(0, (4, 3)),
+            marker="^",
+            ms=4,
+            label="rerun (all hits)",
+        ),
+        Line2D([], [], color=INK2, lw=1.6, label=f"speed-up: {samples[0]} (8% misses)"),
+        Line2D(
+            [],
+            [],
+            color=INK2,
+            lw=1.6,
+            ls=(0, (2, 2)),
+            label=f"speed-up: {samples[-1]} (21% misses)",
+        ),
+    ]
+    fig.legend(
+        handles=h,
+        loc="lower center",
+        ncol=3,
+        frameon=False,
+        fontsize=7.6,
+        labelcolor=INK,
+        bbox_to_anchor=(0.5, -0.005),
+    )
+    fig.suptitle(
+        "Scaling with cores (ITCCdev): every process of a run on n cores, n annotator threads",
+        x=0.01,
+        ha="left",
+        fontsize=10,
+        color=INK,
+        fontweight="bold",
+    )
+    fig.tight_layout(rect=(0, 0.07, 1, 0.97), w_pad=1.5, h_pad=1.5)
+    save(fig, "scaling_figure")
+
+
+def main() -> None:
+    """Check the data, then write every table and figure."""
+    u = units()
+    bad = direct_digests(u)
+    assert not bad, "direct outputs differ:\n" + "\n".join(bad)
+    RES.mkdir(exist_ok=True)
+    fig = "--no-figure" not in sys.argv
+    for scenario in SOURCES:
+        pts = campaign_points(u, scenario)
+        if not pts:
+            continue
+        write_campaign(campaign_rows(pts, scenario), pts, scenario)
+        if fig:
+            campaign_figure(pts, scenario)
+        print(
+            f"campaign {scenario}: {len({(x['an'], x['sample']) for x in pts})} genome runs"
+        )
+    if any(k[0] == "calibration" for k in u):
+        _, pairs = calibration(u)
+        if fig:
+            calibration_figure(pairs)
+        print(
+            f"calibration: {len({(p['an'], p['sample']) for p in pairs})} genome runs"
+        )
+    if any(k[0] == "scaling" for k in u):
+        rows = scaling(u)
+        if fig:
+            scaling_figure(rows)
+        print(f"scaling: {len(rows)} rows")
+    print(
+        f"checked {len(u)} genome runs; direct outputs equal across clusters and core counts"
+        " (Ensembl VEP: across runs with the same number of forks)"
+    )
+
+
+if __name__ == "__main__":
+    main()

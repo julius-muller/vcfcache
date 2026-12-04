@@ -588,27 +588,30 @@ Therefore: **the more complex (and slow) the annotation pipeline, the more advan
 
 ### Measured whole-genome speed-ups
 
-Three KPGP genomes (4.6-4.8 M variants), 3 repeats each, 8 cores, the same
-eleven annotation sources (ClinVar, gnomAD exomes with ten populations, dbSNP,
-SpliceAI, REVEL, AlphaMissense, PhyloP, pLI, LoFtool, GWAS catalog and two custom
-tracks of about 100 M rows). Medians over samples, with the range across the
-three genomes; misses 8.2% (gnomAD AF ≥ 1%), 2.9% (cohort), 0% (rerun):
+40 whole genomes (20 KPGP, 20 SGDP; GRCh38; 4.5-6.2 M variants), vcfcache 0.6.0,
+one run per cache on an exclusive 16-core node (Intel Broadwell), annotators with
+8 threads or forks, eleven annotation sources (ClinVar, gnomAD exomes with ten
+populations, dbSNP, SpliceAI, REVEL, AlphaMissense, PhyloP, pLI, LoFtool, GWAS
+catalog and two custom tracks of about 95 M rows; SnpEff: the eight VCF sources
+through SnpSift). Median speed-up over the 40 genomes; misses median 7.6%
+(5.3-21%) with the gnomAD AF ≥ 1% cache, 5.1% with the cohort cache, 0% on rerun:
 
 | Annotator | Direct | gnomAD AF ≥ 1% cache | Cohort cache | Rerun |
 |---|---|---|---|---|
-| Ensembl VEP 116.3 | 13,211 s | 10.5x (10.4-10.7) | 24.5x (23.6-24.7) | 238x (236-241) |
-| vep-rs 0.5.0 | 2,937 s | 6.4x (6.3-6.6) | 11.8x (11.5-12.3) | 56x (52-58) |
-| fastVEP 0.5.0, misses at 1 kb | 681 s | 3.26x (3.26-3.29) | 4.23x (4.06-4.26) | 11.2x |
-| fastVEP 0.5.0, misses at 65 kb | 681 s | 2.03x (2.02-2.06) | 1.73x (1.72-1.74) | 11.2x |
+| Ensembl VEP 116.3 | 14,558 s | 12.2x | 15.8x | 243x |
+| SnpEff 5.4c | 5,984 s | 8.0x | 9.3x | 54x |
+| vep-rs 0.5.0 | 2,818 s | 6.9x | 8.6x | 56x |
+| fastVEP 0.5.0, misses at 1 kb | 692 s | 3.55x | 3.64x | 11.1x |
+| fastVEP 0.5.0, misses at 65 kb | 692 s | 1.95x | 1.80x | 11.1x |
 
 Outputs equal direct annotation record for record, except for the Ensembl VEP
-`HGNC_ID` issue described under [Known issues](#known-issues-with-annotation-tools).
-The slower the annotator per variant, the closer the speed-up comes to the ideal
-D / (R + m·D), where D is the direct time, R the rerun time and m the miss fraction:
-Ensembl VEP reaches 81-91% of it, vep-rs 50-64% and fastVEP 43-56% (with 1 kb
-sources for the misses). Scripts, per-run tables and the figure are in
-`benchmarks/gather_engine/cost_model/` (`results/cost_model_table.md`,
-`results/cost_model_figure.png`).
+`HGNC_ID` issue described under [Known issues](#known-issues-with-annotation-tools)
+and the order of INFO tags in SnpEff output. The slower the annotator per variant,
+the closer the speed-up comes to the ideal D / (R + m·D), where D is the direct
+time, R the rerun time and m the miss fraction: Ensembl VEP reaches 97% of it,
+vep-rs 64%, SnpEff 75% and fastVEP 58% (with 1 kb sources for the misses).
+Data, tables and figures, including a second CPU generation and scaling with
+cores and memory, are in [`benchmarks/`](benchmarks/README.md).
 
 ### Annotators that read sources in blocks (fastVEP)
 
@@ -714,7 +717,7 @@ This means that while VCFcache guarantees functional equivalence (same variants 
 
 **Reference**: This is a known VEP issue tracked at [ensembl-vep#1959](https://github.com/Ensembl/ensembl-vep/issues/1959).
 
-**Measured extent (VEP 116.3)**: on three whole genomes with eleven sources, 164-277 of 4.6-4.8 M records per genome (at most 0.006%) differed between cached and direct output, all in `HGNC_ID` only (for genes such as GYPA, GYPB, FGF7P3, GUSBP5, PRAMENP); every other field was identical. The script `benchmarks/gather_engine/cost_model/vep116_compare.py` performs this record-by-record check.
+**Measured extent (VEP 116.3)**: on three whole genomes with eleven sources, 164-277 of 4.6-4.8 M records per genome (at most 0.006%) differed between cached and direct output, all in `HGNC_ID` only (for genes such as GYPA, GYPB, FGF7P3, GUSBP5, PRAMENP); every other field was identical. The script `benchmarks/campaign/vep116_compare.py` performs this record-by-record check.
 
 **`CLIN_SIG` order (VEP 116.3 with `--everything`)**: when ClinVar holds several significance sets for one variant, VEP joins them with `;` (written `%3B`) in Perl hash order, which is random per process. Annotating `chr22:26666332 G>A` alone five times gave five different orders across its 47 transcripts (`risk_factor%3Brisk_factor&benign` or `risk_factor&benign%3Brisk_factor`). Cached and direct output can therefore differ in this order; the values are the same. `vep116_compare.py` reports such records as "list order only".
 
@@ -740,7 +743,7 @@ or rewrite this warning.
 complete `ANN` field during validation, and report any warning-only differences
 explicitly. The copy-ready upstream report and verified minimal reproducer are
 documented in
-[`benchmarks/docs/SNPEFF_PROCESSING_ORDER_BUG.md`](benchmarks/docs/SNPEFF_PROCESSING_ORDER_BUG.md).
+[`SNPEFF_PROCESSING_ORDER_BUG.md`](https://github.com/julius-muller/vcfcache/blob/cac6639bc/benchmarks/docs/SNPEFF_PROCESSING_ORDER_BUG.md) (in the git history).
 
 ---
 
