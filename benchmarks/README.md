@@ -36,13 +36,13 @@ python benchmarks/analyze.py
 `harvest.py` writes a campaign scenario only once all 160 genome runs are complete. `--partial`
 writes unfinished ones too.
 
-## Status (2026-12-04)
+## Status (2026-12-05)
 
 | Experiment | Cluster | State |
 |---|---|---|
 | Campaign, full scenario | ITCCprod | Done: 40 genomes, 4 annotators, 720 timed runs. |
-| Campaign, light scenario | ITCCprod | Running: 121 of 160 genome runs done. |
-| Campaign, vanilla scenario | ITCCprod | Queued after light. |
+| Campaign, light scenario | ITCCprod | Done: 40 genomes, 4 annotators. |
+| Campaign, vanilla scenario | ITCCprod | Running: 36 of 160 genome runs done. |
 | CPU calibration | ITCCdev | Done: 6 genomes, 4 annotators. |
 | Scaling with cores and memory | ITCCdev | Done: 2 genomes, 1-16 cores, 4-16 GB limits. |
 
