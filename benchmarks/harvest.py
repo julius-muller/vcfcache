@@ -12,13 +12,15 @@ This script fetches those folders (read only, over ssh) and writes three tidy ta
 
 Experiments (column `experiment`):
   campaign     ITCCprod (Intel Broadwell, 16 cores, 30 GB per node): 40 genomes x 4 annotators,
-               scenarios full / light / vanilla; results/cohort40/<annotator>[_<scenario>]/wgs_<sample>
+               scenarios full / light / vanilla; results/cohort40/<annotator>[_<scenario>]/wgs_<sample>;
+               and (full scenario) the same genomes restricted to an exome and a panel (column assay:
+               wgs, wes, panel), results/cohort40/<annotator>/{wes_<sample>,panel_<sample>_r<repeat>}
   calibration  ITCCdev (AMD EPYC Rome, 16 cores, 31 GB per node): 6 of the 40 genomes, full scenario,
                the same script; results/cohort40/<annotator>/wgs_<sample>
   scaling      ITCCdev: 2 genomes, full scenario, cores 1-16 and memory limits (campaign/scale_submit.sh);
                results/scale/<annotator>/c<cores>[_m<GB>][_r<repeat>]/wgs_<sample>
 
-A scenario of the campaign is written only when all 40 genomes of all 4 annotators are complete
+A scenario or assay of the campaign is written only when all 40 genomes of all 4 annotators are complete
 (--partial writes what there is). Usage: python benchmarks/harvest.py [--partial] [--raw DIR]
 """
 
@@ -30,6 +32,7 @@ import re
 import subprocess
 import sys
 import tarfile
+from collections import defaultdict
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -41,6 +44,10 @@ CLUSTERS = {  # name: ssh target, paths (globs below ROOT)
         [
             "cohort40/*/wgs_*/runs.tsv",
             "cohort40/*/wgs_*/compare.tsv",
+            "cohort40/*/wes_*/runs.tsv",
+            "cohort40/*/wes_*/compare.tsv",
+            "cohort40/*/panel_*/runs.tsv",
+            "cohort40/*/panel_*/compare.tsv",
             "cohort40/prep/missrate.tsv",
         ],
     ),
@@ -56,7 +63,14 @@ CLUSTERS = {  # name: ssh target, paths (globs below ROOT)
     ),
 }
 ANNOTATORS = ["fastvep", "veprs", "vep116", "snpeff"]
-SCENARIOS = ["full", "light", "vanilla"]
+PARTS = [
+    "full",
+    "light",
+    "vanilla",
+    "wes",
+    "panel",
+]  # scenarios on whole genomes, then assays
+PANEL_REPS = 3
 THREADS = (
     8  # annotator and bcftools threads of campaign and calibration runs (16-core nodes)
 )
@@ -64,6 +78,7 @@ RUN_COLS = [
     "experiment",
     "cluster",
     "scenario",
+    "assay",
     "annotator",
     "sample",
     "cores",
@@ -83,6 +98,7 @@ CMP_COLS = [
     "experiment",
     "cluster",
     "scenario",
+    "assay",
     "annotator",
     "sample",
     "cores",
@@ -209,20 +225,22 @@ def collect(raw: Path) -> tuple[list[dict], list[dict]]:
                 )
 
     for cluster, experiment in (("itccprod", "campaign"), ("itccdev", "calibration")):
-        for d in sorted((raw / cluster / "cohort40").glob("*/wgs_*")):
+        for d in sorted((raw / cluster / "cohort40").glob("*/*_*")):
             an, _, scenario = d.parent.name.partition("_")
-            if an not in ANNOTATORS:
+            m = re.fullmatch(r"(wgs|wes|panel)_(.+?)(?:_r(\d+))?", d.name)
+            if an not in ANNOTATORS or not m:
                 continue
             add(
                 {
                     "experiment": experiment,
                     "cluster": cluster,
                     "scenario": scenario or "full",
+                    "assay": m[1],
                     "annotator": an,
                     "cores": "16",
                     "threads": str(THREADS),
                     "mem_gb": "NA",
-                    "repeat": "1",
+                    "repeat": m[3] or "1",
                 },
                 d,
             )
@@ -240,6 +258,7 @@ def collect(raw: Path) -> tuple[list[dict], list[dict]]:
                 "experiment": "scaling",
                 "cluster": "itccdev",
                 "scenario": "full",
+                "assay": "wgs",
                 "annotator": an,
                 "cores": m[1],
                 "threads": m[1],
@@ -254,17 +273,25 @@ def collect(raw: Path) -> tuple[list[dict], list[dict]]:
     return runs, cmps
 
 
-def complete_scenarios(runs: list[dict], n_genomes: int) -> dict[str, int]:
-    """Campaign scenarios -> number of finished genome x annotator units."""
-    done: dict[str, set] = {s: set() for s in SCENARIOS}
+def part(r: dict) -> str:
+    """The part of the campaign a row belongs to: its scenario (whole genomes) or its assay."""
+    return r["scenario"] if r["assay"] == "wgs" else r["assay"]
+
+
+def complete_parts(runs: list[dict]) -> dict[str, int]:
+    """Campaign scenarios and assays -> number of finished genome x annotator units (panels: all
+    PANEL_REPS repeats).
+    """
+    done: dict[str, dict] = {s: defaultdict(set) for s in PARTS}
     for r in runs:
         if (
             r["experiment"] == "campaign"
             and r["arm"] == "uncached"
             and r["status"] == "ok"
         ):
-            done[r["scenario"]].add((r["annotator"], r["sample"]))
-    return {s: len(v) for s, v in done.items()}
+            done[part(r)][(r["annotator"], r["sample"])].add(r["repeat"])
+    need = {s: (PANEL_REPS if s == "panel" else 1) for s in PARTS}
+    return {s: sum(len(v) >= need[s] for v in d.values()) for s, d in done.items()}
 
 
 def write(path: Path, cols: list[str], rows: list[dict]) -> None:
@@ -320,7 +347,32 @@ def main() -> None:
     genomes = read_tsv(raw / "itccprod" / "cohort40" / "prep" / "missrate.tsv")
     n_eval = sum(1 for g in genomes[1:] if g[2] == "evaluation" and g[4] == "GRCh38")
     runs, cmps = collect(raw)
-    done = complete_scenarios(runs, n_eval)
+    # a genome run still in progress (no direct run yet) is left out; scaling keeps killed arms
+    key = (
+        "experiment",
+        "cluster",
+        "scenario",
+        "assay",
+        "annotator",
+        "sample",
+        "repeat",
+    )
+    fin = {
+        tuple(r[c] for c in key)
+        for r in runs
+        if r["arm"] == "uncached" and r["status"] == "ok"
+    }
+    runs = [
+        r
+        for r in runs
+        if r["experiment"] == "scaling" or tuple(r[c] for c in key) in fin
+    ]
+    cmps = [
+        r
+        for r in cmps
+        if r["experiment"] == "scaling" or tuple(r[c] for c in key) in fin
+    ]
+    done = complete_parts(runs)
     keep = {
         s for s, n in done.items() if n == n_eval * len(ANNOTATORS) or (a.partial and n)
     }
@@ -329,8 +381,8 @@ def main() -> None:
             f"campaign {s}: {n} of {n_eval * len(ANNOTATORS)} genome runs"
             + ("" if s in keep else " (not written)")
         )
-    runs = [r for r in runs if r["experiment"] != "campaign" or r["scenario"] in keep]
-    cmps = [r for r in cmps if r["experiment"] != "campaign" or r["scenario"] in keep]
+    runs = [r for r in runs if r["experiment"] != "campaign" or part(r) in keep]
+    cmps = [r for r in cmps if r["experiment"] != "campaign" or part(r) in keep]
     DATA.mkdir(exist_ok=True)
     (DATA / "genomes.tsv").write_text("".join("\t".join(g) + "\n" for g in genomes))
     print(f"data/genomes.tsv: {len(genomes) - 1} genomes")

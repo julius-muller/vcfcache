@@ -65,6 +65,7 @@ UNIT = (
     "cores",
     "mem_gb",
     "repeat",
+    "assay",  # last, so that the indices above stay
 )
 
 
@@ -75,8 +76,9 @@ def read(name: str) -> list[dict]:
 
 
 def med(xs) -> float:
-    """Median."""
-    return st.median(list(xs))
+    """Median (nan for no data, e.g. a group missing from partial data)."""
+    v = list(xs)
+    return st.median(v) if v else float("nan")
 
 
 # ---------------------------------------------------------------- loading and checks
@@ -145,10 +147,10 @@ def direct_digests(u: dict) -> list[str]:
         r = runs.get("uncached")
         if r and r["status"] == "ok" and k[2] == "full":
             forks = ("8" if k[0] != "scaling" else k[5]) if k[3] == "vep116" else ""
-            d[(k[3], k[4], forks)].add(r["digest"])
+            d[(k[3], k[4], forks, k[8])].add(r["digest"])
     return [
-        f"{an} {s} {f}: {sorted(v)}"
-        for (an, s, f), v in sorted(d.items())
+        f"{an} {s} {f} {a}: {sorted(v)}"
+        for (an, s, f, a), v in sorted(d.items())
         if len(v) > 1
     ]
 
@@ -159,22 +161,34 @@ def genomes() -> dict[str, dict]:
 
 
 # ---------------------------------------------------------------- campaign
-def campaign_points(u: dict, scenario: str, experiment: str = "campaign") -> list[dict]:
-    """One point per annotator x genome x cached arm."""
+def campaign_points(
+    u: dict, scenario: str, experiment: str = "campaign", assay: str = "wgs"
+) -> list[dict]:
+    """One point per annotator x genome x cached arm; times are medians over repeats (panels)."""
     g = genomes()
-    out = []
+    jobs: dict[tuple, list] = defaultdict(list)
     for k, runs in u.items():
-        if k[0] != experiment or k[2] != scenario:
-            continue
-        an, s = k[3], k[4]
-        assert {"uncached", "af001", "cohort", "rerun"} <= set(runs), (
-            f"{k}: arms {sorted(runs)}"
-        )
-        dt, rt = runs["uncached"]["t"], runs["rerun"]["t"]
-        for arm, r in runs.items():
-            if arm == "uncached":
-                continue
-            m = r["miss"] / r["n"]
+        if k[0] == experiment and k[2] == scenario and k[8] == assay:
+            jobs[(k[3], k[4])].append((k, runs))
+    out = []
+    for (an, s), js in jobs.items():
+        for k, runs in js:
+            assert {"uncached", "af001", "cohort", "rerun"} <= set(runs), (
+                f"{k}: arms {sorted(runs)}"
+            )
+        arms = set.intersection(*(set(runs) for _, runs in js))
+
+        def t(arm: str, js: list = js) -> float:
+            """Median time of an arm over the repeats."""
+            return med(runs[arm]["t"] for _, runs in js)
+
+        dt, rt = t("uncached"), t("rerun")
+        for arm in sorted(arms - {"uncached"}):
+            r = js[0][1][arm]
+            assert all(runs[arm]["miss"] == r["miss"] for _, runs in js), (
+                f"{an} {s} {arm}: misses differ between repeats"
+            )
+            m, c = r["miss"] / r["n"], t(arm)
             out.append(
                 dict(
                     an=an,
@@ -183,13 +197,17 @@ def campaign_points(u: dict, scenario: str, experiment: str = "campaign") -> lis
                     arm=arm,
                     D=dt,
                     R=rt,
-                    C=r["t"],
+                    C=c,
                     m=m,
                     n=r["n"],
-                    obs=dt / r["t"],
+                    reps=len(js),
+                    obs=dt / c,
                     ideal=dt / (rt + m * dt),
-                    ratio=(r["t"] - rt) / (m * dt) if m else float("nan"),
-                    peak=max(r["peak"], runs["uncached"]["peak"]),
+                    ratio=(c - rt) / (m * dt) if m else float("nan"),
+                    peak=max(
+                        max(runs[arm]["peak"], runs["uncached"]["peak"])
+                        for _, runs in js
+                    ),
                 )
             )
     return out
@@ -224,7 +242,7 @@ def campaign_rows(pts: list[dict], scenario: str) -> list[dict]:
                     obs_q3=q[2],
                     ideal=med(x["ideal"] for x in g),
                     share=med(x["obs"] / x["ideal"] for x in g),
-                    ratio=med(x["ratio"] for x in g)
+                    ratio=med(x["ratio"] for x in g if x["m"])  # panels: some have none
                     if arm != "rerun"
                     else float("nan"),
                     kpgp=med(x["obs"] for x in g if x["cohort"] == "kpgp"),
@@ -235,8 +253,22 @@ def campaign_rows(pts: list[dict], scenario: str) -> list[dict]:
     return out
 
 
-def write_campaign(rs: list[dict], pts: list[dict], scenario: str) -> None:
-    """Write campaign_<scenario>_table.{tsv,md}."""
+ASSAY_TITLE = {
+    "wgs": "40 whole genomes",
+    "wes": "exomes: the 40 genomes restricted to the Twist core exome (pad 125)",
+    "panel": "panels: the 40 genomes restricted to the ACMG SF v3.3 CDS (pad 20)",
+}
+
+
+def table_name(scenario: str, assay: str) -> str:
+    """File name stem of a campaign part: campaign_<scenario> (genomes) or assay_<assay>."""
+    return f"campaign_{scenario}" if assay == "wgs" else f"assay_{assay}"
+
+
+def write_campaign(
+    rs: list[dict], pts: list[dict], scenario: str, assay: str = "wgs"
+) -> None:
+    """Write campaign_<scenario>_table.{tsv,md} (assay_<assay>_table for exomes and panels)."""
     head = [
         "annotator",
         "sources",
@@ -262,7 +294,11 @@ def write_campaign(rs: list[dict], pts: list[dict], scenario: str) -> None:
     ]
     lines = ["\t".join(head)]
     md = [
-        f"# Campaign, {scenario} scenario: 40 whole genomes on ITCCprod",
+        (
+            f"# Campaign, {scenario} scenario: {ASSAY_TITLE[assay]} on ITCCprod"
+            if assay == "wgs"
+            else f"# {ASSAY_TITLE[assay][0].upper()}{ASSAY_TITLE[assay][1:]} (full scenario), on ITCCprod"
+        ),
         "",
         "| Annotator | Sources | Cache | Miss-step blocks | Direct (s) | Cached (s) | Misses (range) | "
         "Speed-up | IQR | Range | KPGP | SGDP | Ideal | Share of ideal | Cost per miss |",
@@ -312,29 +348,46 @@ def write_campaign(rs: list[dict], pts: list[dict], scenario: str) -> None:
             f"{r['ideal']:.1f}x | {100 * r['share']:.0f}% | {ratio + 'x' if ratio else '-'} |"
         )
     n = [x["n"] for x in pts if x["arm"] == "rerun"]
+    reps = max(x["reps"] for x in pts)
+    size = (
+        f"{min(n) / 1e6:.2f}-{max(n) / 1e6:.2f} M"
+        if assay == "wgs"
+        else f"{min(n):,}-{max(n):,}"
+    )
+    runs = (
+        "one run per arm"
+        if reps == 1
+        else f"{reps} repeats per arm (time = their median)"
+    )
+    warm = (
+        ""
+        if assay == "wgs"
+        else " after untimed warm-up runs (the direct run; fastVEP also its 1 kb arm)"
+    )
     md += [
         "",
-        f"40 whole genomes (20 KPGP, 20 SGDP; GRCh38; {min(n) / 1e6:.2f}-{max(n) / 1e6:.2f} M "
-        "variants), one run per arm, all arms of a genome on one node with the direct run last; "
-        "median over genomes, IQR and range. Caches: gnomAD v4.1 joint AF>=1% blueprint (18.9 M "
+        f"40 {'whole ' if assay == 'wgs' else ''}genomes (20 KPGP, 20 SGDP; GRCh38; {size} variants), {runs}, all arms of a genome "
+        f"on one node with the direct run last{warm}; median over genomes, IQR and range. Caches: gnomAD v4.1 joint AF>=1% blueprint (18.9 M "
         "sites); cohort = the blueprint plus 6 training genomes (3 KPGP, 3 SGDP, not among the 40); "
         "rerun = a cache holding all of the genome's variants. Ideal = D / (R + m D) (every miss "
         "costs what one variant costs in the direct run); cost per miss = (C - R) / (m D). peak_gb "
         "(tsv): highest node memory in use in any run of the row.",
     ]
-    (RES / f"campaign_{scenario}_table.tsv").write_text("\n".join(lines) + "\n")
-    (RES / f"campaign_{scenario}_table.md").write_text("\n".join(md) + "\n")
+    name = table_name(scenario, assay)
+    (RES / f"{name}_table.tsv").write_text("\n".join(lines) + "\n")
+    (RES / f"{name}_table.md").write_text("\n".join(md) + "\n")
 
 
 # ---------------------------------------------------------------- scenarios
 SCENARIO_ORDER = ["vanilla", "light", "full"]
+ASSAY_ORDER = ["panel", "wes", "wgs"]  # full scenario
 
 
-def scenario_rows(u: dict) -> list[dict]:
-    """Medians per scenario, annotator and cache (empty unless all three scenarios are there)."""
+def part_rows(u: dict, parts: list[tuple[str, str, str]]) -> list[dict]:
+    """Medians per part (key, scenario, assay), annotator and cache; empty unless all are there."""
     out = []
-    for sc in SCENARIO_ORDER:
-        pts = campaign_points(u, sc)
+    for key, sc, assay in parts:
+        pts = campaign_points(u, sc, assay=assay)
         if not pts:
             return []
         for an in ANNOTATORS:
@@ -346,7 +399,7 @@ def scenario_rows(u: dict) -> list[dict]:
                 q = st.quantiles(obs, n=4)
                 out.append(
                     dict(
-                        scenario=sc,
+                        part=key,
                         an=an,
                         arm=arm,
                         sources=SOURCES[sc][an],
@@ -354,6 +407,7 @@ def scenario_rows(u: dict) -> list[dict]:
                         R=med(x["R"] for x in g),
                         C=med(x["C"] for x in g),
                         saved=med(x["D"] - x["C"] for x in g),
+                        n=med(x["n"] for x in g),
                         obs=med(obs),
                         obs_q1=q[0],
                         obs_q3=q[2],
@@ -386,7 +440,7 @@ def write_scenarios(rows: list[dict]) -> None:
                 map(
                     str,
                     [
-                        r["scenario"],
+                        r["part"],
                         ANNOTATORS[r["an"]],
                         r["sources"],
                         cache,
@@ -402,7 +456,7 @@ def write_scenarios(rows: list[dict]) -> None:
                 )
             )
         )
-    by = {(r["scenario"], r["an"], r["arm"]): r for r in rows}
+    by = {(r["part"], r["an"], r["arm"]): r for r in rows}
     sc = SCENARIO_ORDER
     md = [
         "# Campaign: the three scenarios side by side (40 whole genomes on ITCCprod)",
@@ -452,6 +506,84 @@ def write_scenarios(rows: list[dict]) -> None:
     ]
     (RES / "scenarios_table.tsv").write_text("\n".join(lines) + "\n")
     (RES / "scenarios_table.md").write_text("\n".join(md) + "\n")
+
+
+def write_assays(rows: list[dict]) -> None:
+    """Write assays_table.{tsv,md}: panel, exome and genome side by side (full scenario)."""
+    head = [
+        "assay",
+        "annotator",
+        "cache",
+        "miss_width",
+        "variants",
+        "direct_s",
+        "rerun_s",
+    ]
+    head += ["cached_s", "saved_s", "speedup", "speedup_q1", "speedup_q3"]
+    lines = ["\t".join(head)]
+    for r in rows:
+        cache, width = ARMS[r["arm"]]
+        v = [
+            r["part"],
+            ANNOTATORS[r["an"]],
+            cache,
+            width if r["an"] == "fastvep" else "-",
+        ]
+        v += [f"{r['n']:.0f}", f"{r['D']:.1f}", f"{r['R']:.1f}", f"{r['C']:.1f}"]
+        v += [f"{r['saved']:.1f}", f"{r['obs']:.2f}", f"{r['obs_q1']:.2f}"]
+        lines.append("\t".join(v + [f"{r['obs_q3']:.2f}"]))
+    by = {(r["part"], r["an"], r["arm"]): r for r in rows}
+    sc = ASSAY_ORDER
+    n = [by[(a, "fastvep", "rerun")]["n"] for a in sc]
+    md = [
+        "# Campaign: panel, exome and genome side by side (40 genomes, full scenario, ITCCprod)",
+        "",
+        f"Median variants per input: panel {n[0]:,.0f}, exome {n[1]:,.0f}, genome {n[2]:,.0f}.",
+        "",
+        "## Time per input (median)",
+        "",
+        "| Annotator | Direct D (panel / exome / genome) | vcfcache's own cost R, rerun "
+        "(panel / exome / genome) |",
+        "|---|---|---|",
+    ]
+    for an, label in ANNOTATORS.items():
+        md.append(
+            f"| {label} | "
+            + " / ".join(duration(by[(a, an, "rerun")]["D"]) for a in sc)
+            + " | "
+            + " / ".join(duration(by[(a, an, "rerun")]["R"]) for a in sc)
+            + " |"
+        )
+    md += [
+        "",
+        "## Speed-up D / C (median)",
+        "",
+        "| Annotator | Cache | Miss-step blocks | Speed-up (panel / exome / genome) | "
+        "Saved per input (panel / exome / genome) |",
+        "|---|---|---|---|---|",
+    ]
+    for an, label in ANNOTATORS.items():
+        for arm, (cache, width) in ARMS.items():
+            cell = [by.get((a, an, arm)) for a in sc]
+            if not any(cell):
+                continue
+            md.append(
+                f"| {label} | {cache} | {width if an == 'fastvep' else '-'} | "
+                + " / ".join(f"{r['obs']:.2f}x" if r else "-" for r in cell)
+                + " | "
+                + " / ".join(duration(r["saved"]) if r else "-" for r in cell)
+                + " |"
+            )
+    md += [
+        "",
+        "Exome: the Twist core exome targets padded by 125 bp; panel: the ACMG SF v3.3 genes' MANE "
+        "Select CDS padded by 20 bp; both cut from each genome. Panels ran 3 times (median taken), "
+        "exomes and genomes once; exomes and panels after untimed warm-up runs. A negative saving "
+        "means the cached run took longer. Per-genome values: assay_<assay>_table, "
+        "campaign_full_table.",
+    ]
+    (RES / "assays_table.tsv").write_text("\n".join(lines) + "\n")
+    (RES / "assays_table.md").write_text("\n".join(md) + "\n")
 
 
 # ---------------------------------------------------------------- calibration
@@ -723,10 +855,11 @@ def logticks(ax, lo: float, hi: float, axis: str = "y") -> None:
     """Speed-up ticks (1x, 2x, ...) within [lo, hi]."""
     ticks = [
         t
-        for t in [1, 2, 3, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000]
+        for t in [0.1, 0.2, 0.3, 0.5, 1, 2, 3, 5, 10, 20, 50, 100, 200, 500, 1000, 2000]
+        + [5000, 10000, 20000]
         if lo <= t <= hi
     ]
-    (ax.set_yticks if axis == "y" else ax.set_xticks)(ticks, [f"{t}x" for t in ticks])
+    (ax.set_yticks if axis == "y" else ax.set_xticks)(ticks, [f"{t:g}x" for t in ticks])
 
 
 def save(fig, name: str) -> None:
@@ -736,7 +869,12 @@ def save(fig, name: str) -> None:
         fig.savefig(RES / f"{name}.{ext}", dpi=300, facecolor=SURFACE, metadata=meta)
 
 
-def campaign_figure(pts: list[dict], scenario: str) -> None:
+def duration(sec: float) -> str:
+    """Seconds below 2 minutes, else minutes."""
+    return f"{sec:.0f} s" if sec < 120 else f"{sec / 60:.0f} min"
+
+
+def campaign_figure(pts: list[dict], scenario: str, assay: str = "wgs") -> None:
     """Speed-up against miss rate per genome, one panel per annotator."""
     plt = plt_setup()
     from matplotlib.lines import Line2D
@@ -778,18 +916,23 @@ def campaign_figure(pts: list[dict], scenario: str) -> None:
             )
         ax.set_yscale("log")
         top = max(x["obs"] for x in g) * 1.6
-        ax.set_ylim(1, top)
-        logticks(ax, 1, top)
+        lo = min(1, min(x["obs"] for x in g) * 0.8)
+        ax.set_ylim(lo, top)
+        logticks(ax, lo, top)
+        if lo < 1:
+            ax.axhline(1, color=INK2, lw=0.8, zorder=1)
         ax.set_xlim(-0.5, xmax)
         style(ax)
         d = med(x["D"] for x in g if x["arm"] == "rerun")
         ax.set_title(
-            f"{label}\n{SOURCES[scenario][an]} sources, direct {d / 60:.0f} min (median)",
+            f"{label}\n{SOURCES[scenario][an]} sources, direct {duration(d)} (median)",
             loc="left",
             fontsize=9,
             color=INK,
         )
-        ax.set_xlabel("Misses (% of the genome's variants)")
+        ax.set_xlabel(
+            f"Misses (% of the {'genome' if assay == 'wgs' else assay}'s variants)"
+        )
     axes[0].set_ylabel("Speed-up over direct annotation  D / C")
     h = [
         Line2D(
@@ -852,8 +995,8 @@ def campaign_figure(pts: list[dict], scenario: str) -> None:
         bbox_to_anchor=(0.5, -0.01),
     )
     fig.suptitle(
-        f"{scenario.capitalize()} scenario, 40 whole genomes (20 KPGP, 20 SGDP): speed-up against "
-        "miss rate, one point per genome and cache",
+        f"{scenario.capitalize()} scenario, {ASSAY_TITLE[assay]} (20 KPGP, 20 SGDP): speed-up "
+        "against miss rate, one point per genome and cache",
         x=0.01,
         ha="left",
         fontsize=10,
@@ -861,17 +1004,27 @@ def campaign_figure(pts: list[dict], scenario: str) -> None:
         fontweight="bold",
     )
     fig.tight_layout(rect=(0, 0.06, 1, 0.97), w_pad=1.5)
-    save(fig, f"campaign_{scenario}_figure")
+    save(fig, f"{table_name(scenario, assay)}_figure")
 
 
-def scenarios_figure(rows: list[dict]) -> None:
-    """Speed-up (top) and time per genome (bottom) against the scenario, one column per annotator."""
+def comparison_figure(
+    rows: list[dict],
+    order: list[str],
+    ticks: dict[str, list[str]],
+    name: str,
+    title: str,
+    logtime: bool = False,
+) -> None:
+    """Speed-up (top) and time per input (bottom) against the parts in order (scenarios or
+    assays), one column per annotator. logtime: time on a log scale, in seconds.
+    """
     plt = plt_setup()
     from matplotlib.lines import Line2D
 
     fig, axes = plt.subplots(2, 4, figsize=(13, 6.6), facecolor=SURFACE)
-    by = {(r["scenario"], r["an"], r["arm"]): r for r in rows}
-    xs = range(len(SCENARIO_ORDER))
+    by = {(r["part"], r["an"], r["arm"]): r for r in rows}
+    xs = range(len(order))
+    tu = 1 if logtime else 60  # seconds per unit of the time axis
     for j, (an, label) in enumerate(ANNOTATORS.items()):
         top, bot = axes[0, j], axes[1, j]
         for arm, mk, filled, c in [
@@ -882,9 +1035,7 @@ def scenarios_figure(rows: list[dict]) -> None:
             ("cohort_n10", "s", True, ORANGE),
         ]:
             p = [
-                (i, by[(s, an, arm)])
-                for i, s in enumerate(SCENARIO_ORDER)
-                if (s, an, arm) in by
+                (i, by[(s, an, arm)]) for i, s in enumerate(order) if (s, an, arm) in by
             ]
             if not p:
                 continue
@@ -916,8 +1067,11 @@ def scenarios_figure(rows: list[dict]) -> None:
             )
         top.set_yscale("log")
         hi = max(r["obs_q3"] for r in rows if r["an"] == an) * 1.5
-        top.set_ylim(1, hi)
-        logticks(top, 1, hi)
+        lo = min(1, min(r["obs_q1"] for r in rows if r["an"] == an) * 0.8)
+        top.set_ylim(lo, hi)
+        logticks(top, lo, hi)
+        if lo < 1:
+            top.axhline(1, color=INK2, lw=0.8, zorder=1)
         top.set_title(label, loc="left", fontsize=9, color=INK)
         for arm, ls, mk, filled in [
             (
@@ -928,7 +1082,7 @@ def scenarios_figure(rows: list[dict]) -> None:
             ),  # D is the same in every arm: take it from the rerun row
             ("af001", (0, (4, 3)), "o", False),
         ]:
-            y = [by[(s, an, arm)]["D" if filled else "C"] / 60 for s in SCENARIO_ORDER]
+            y = [by[(s, an, arm)]["D" if filled else "C"] / tu for s in order]
             bot.plot(list(xs), y, color=COLOUR[an], lw=1.2, ls=ls, zorder=2)
             bot.scatter(
                 list(xs),
@@ -940,11 +1094,17 @@ def scenarios_figure(rows: list[dict]) -> None:
                 edgecolor=SURFACE if filled else COLOUR[an],
                 linewidth=1.3,
             )
-        if an == "fastvep":
-            y = [by[(s, an, "af001_n10")]["C"] / 60 for s in SCENARIO_ORDER[1:]]
-            bot.plot([1, 2], y, color=ORANGE, lw=1.2, ls=(0, (4, 3)), zorder=2)
+        n10 = [
+            (i, by[(s, an, "af001_n10")])
+            for i, s in enumerate(order)
+            if (s, an, "af001_n10") in by
+        ]
+        if n10:
+            x = [i for i, _ in n10]
+            y = [r["C"] / tu for _, r in n10]
+            bot.plot(x, y, color=ORANGE, lw=1.2, ls=(0, (4, 3)), zorder=2)
             bot.scatter(
-                [1, 2],
+                x,
                 y,
                 s=34,
                 marker="o",
@@ -953,16 +1113,39 @@ def scenarios_figure(rows: list[dict]) -> None:
                 edgecolor=ORANGE,
                 linewidth=1.3,
             )
-        bot.set_ylim(
-            0, max(by[(s, an, "rerun")]["D"] for s in SCENARIO_ORDER) / 60 * 1.12
-        )
-        ticks = [f"{s}\n{SOURCES[s][an]} sources" for s in SCENARIO_ORDER]
+        if logtime:
+            bot.set_yscale("log")
+            v = [r[c] for r in rows if r["an"] == an for c in ("D", "C")]
+            lo_t, hi_t = min(v) / 1.6, max(v) * 1.6
+            bot.set_ylim(lo_t, hi_t)
+            tt = [
+                (t, lab)
+                for t, lab in [
+                    (1, "1 s"),
+                    (3, "3 s"),
+                    (10, "10 s"),
+                    (30, "30 s"),
+                    (60, "1 min"),
+                    (180, "3 min"),
+                    (600, "10 min"),
+                    (1800, "30 min"),
+                    (3600, "1 h"),
+                    (3 * 3600, "3 h"),
+                    (10 * 3600, "10 h"),
+                ]
+                if lo_t <= t <= hi_t
+            ]
+            bot.set_yticks([t for t, _ in tt], [lab for _, lab in tt])
+        else:
+            bot.set_ylim(0, max(by[(s, an, "rerun")]["D"] for s in order) / tu * 1.12)
         for ax in (top, bot):
             style(ax)
-            ax.set_xlim(-0.35, len(SCENARIO_ORDER) - 0.65)
-            ax.set_xticks(list(xs), ticks)
+            ax.set_xlim(-0.35, len(order) - 0.65)
+            ax.set_xticks(list(xs), ticks[an])
     axes[0, 0].set_ylabel("Speed-up  D / C  (median, IQR)")
-    axes[1, 0].set_ylabel("Time per genome, min (median)")
+    axes[1, 0].set_ylabel(
+        "Time per input (median)" if logtime else "Time per genome, min (median)"
+    )
     h = [
         Line2D(
             [],
@@ -1040,7 +1223,7 @@ def scenarios_figure(rows: list[dict]) -> None:
         bbox_to_anchor=(0.5, -0.005),
     )
     fig.suptitle(
-        "Annotation sources and the gain from vcfcache: 40 whole genomes per scenario",
+        title,
         x=0.01,
         ha="left",
         fontsize=10,
@@ -1048,7 +1231,7 @@ def scenarios_figure(rows: list[dict]) -> None:
         fontweight="bold",
     )
     fig.tight_layout(rect=(0, 0.05, 1, 0.97), w_pad=1.5, h_pad=1.2)
-    save(fig, "scenarios_figure")
+    save(fig, name)
 
 
 def calibration_figure(pairs: list[dict]) -> None:
@@ -1321,12 +1504,42 @@ def main() -> None:
         print(
             f"campaign {scenario}: {len({(x['an'], x['sample']) for x in pts})} genome runs"
         )
-    srows = scenario_rows(u)
+    for assay in ASSAY_ORDER[:2]:
+        pts = campaign_points(u, "full", assay=assay)
+        if not pts:
+            continue
+        write_campaign(campaign_rows(pts, "full"), pts, "full", assay)
+        if fig:
+            campaign_figure(pts, "full", assay)
+        print(f"{assay}: {len({(x['an'], x['sample']) for x in pts})} genome runs")
+    srows = part_rows(u, [(s, s, "wgs") for s in SCENARIO_ORDER])
     if srows:
         write_scenarios(srows)
         if fig:
-            scenarios_figure(srows)
+            comparison_figure(
+                srows,
+                SCENARIO_ORDER,
+                {
+                    an: [f"{s}\n{SOURCES[s][an]} sources" for s in SCENARIO_ORDER]
+                    for an in ANNOTATORS
+                },
+                "scenarios_figure",
+                "Annotation sources and the gain from vcfcache: 40 whole genomes per scenario",
+            )
         print("scenarios: full, light and vanilla side by side")
+    arows = part_rows(u, [(a, "full", a) for a in ASSAY_ORDER])
+    if arows:
+        write_assays(arows)
+        if fig:
+            comparison_figure(
+                arows,
+                ASSAY_ORDER,
+                {an: ["panel", "exome", "genome"] for an in ANNOTATORS},
+                "assays_figure",
+                "Panel, exome and genome: the 40 genomes, full scenario",
+                logtime=True,
+            )
+        print("assays: panel, exome and genome side by side")
     if any(k[0] == "calibration" for k in u):
         _, pairs = calibration(u)
         if fig:

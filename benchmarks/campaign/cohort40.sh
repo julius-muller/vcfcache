@@ -29,7 +29,13 @@
 # forks) and of bcftools to n, as on a machine with n cores; the memory limit comes from Slurm (--mem,
 # enforced by cgroups on ITCCdev). SCALE=<tag> writes to /results/scale/<an>/<tag>/wgs_<sample>, and
 # SCALE_ARMS replaces the cached arms.
-# Usage: [STACK=light|vanilla] cohort40.sh <deployment> <fastvep|veprs|vep116|snpeff> part <bp|new|extra> <k> | measure <sample> | test <chr:from-to>
+# Exomes and panels (measure mode, full stack): ASSAYS="wes panel" restricts the genome to the Twist
+# core exome targets (pad 125) and to the ACMG SF v3.3 MANE Select CDS (pad 20) and measures each
+# assay in turn, with the same caches and arms, to /results/cohort40/<an>/{wes,panel}_<sample>
+# (panels: PANEL_REPS repeats, default 3, to .../panel_<sample>_r<n>). Before an assay's first timed
+# run, untimed warm-up runs (the direct run, and for fastVEP the 1 kb arm) and a read of the cache
+# files put sources and caches in the page cache: short runs would otherwise mostly measure cold reads.
+# Usage: [STACK=light|vanilla] [ASSAYS="wes panel"] cohort40.sh <deployment> <fastvep|veprs|vep116|snpeff> part <bp|new|extra> <k> | measure <sample> | test <chr:from-to>
 set -uo pipefail
 DEP=$1; AN=$2; MODE=$3
 STACK=${STACK:-full}; case $STACK in full) SX="";; light|vanilla) SX=_$STACK;; *) echo "unknown stack $STACK"; exit 1;; esac
@@ -243,7 +249,11 @@ if [ $MODE = part ]; then
 fi
 
 [ $MODE = measure ] || { echo "unknown mode $MODE"; exit 1; }
-SAMPLE=$4; OUT=$A/wgs_$SAMPLE; [ -n "${SCALE:-}" ] && OUT=/results/scale/$AN/$SCALE/wgs_$SAMPLE; mkdir -p $OUT
+SAMPLE=$4; OUT=$A/wgs_$SAMPLE; [ -n "${SCALE:-}" ] && OUT=/results/scale/$AN/$SCALE/wgs_$SAMPLE
+ASSAYS=${ASSAYS:-}; RGD=$CM/regions
+declare -A ABED=([wes]=$RGD/twist_human_core_exome_hg38.chr1-22-X.pad125.merged.bed [panel]=$RGD/acmg_sf_v3.3.ensembl115.mane_select_cds_pad20.bed)
+for a in $ASSAYS; do test -e "${ABED[$a]:-/nonexistent}" || { echo "unknown assay $a or missing bed"; exit 1; }; done
+[ -n "$ASSAYS" ] && { [ $STACK = full ] && [ -z "${SCALE:-}" ] || { echo "assays: full stack, no scaling"; exit 1; }; }
 IN=$(awk -F'\t' -v s=$SAMPLE '$2 == s && $5 == "GRCh38" {print $6}' $PR/samples.tsv); test -n "$IN" || { echo "unknown sample $SAMPLE"; exit 1; }
 for s in bp new extra; do for f in $PR/$s-*.regions; do b=$(basename ${f%.regions})
   test -e $(partdir $s)/$b.bcf.csi || { echo "missing part $b"; exit 1; }; done; done
@@ -277,33 +287,53 @@ if [ -n "${CORES:-}" ]; then   # threads of every cache recipe (the direct run u
 fi
 log "caches of $SAMPLE: cohort $(bcftools index -n c_cohort.bcf), rerun $(bcftools index -n c_rerun.bcf) records"
 # ---- runs ------------------------------------------------------------------
-N=$(bcftools index -n in.bcf)
 digest() { bcftools view -H $1 | awk -F'\t' 'BEGIN{OFS="\t"} {n=split($8,a,";"); asort(a); s=a[1]; for(i=2;i<=n;i++) s=s";"a[i]; $8=s; print}' | md5sum | cut -c1-12; }
 MT=$(awk '/MemTotal/ {print $2}' /proc/meminfo)
 vc() {  # arm cache [--uncached]: wall, misses, peak memory in use on the node; keeps the output
-  local C=$W/caches/$2/cache/$2 o=keep.$1.bcf
+  local C=$W/caches/$2/cache/$2 o=keep.$1.bcf rec=$OUT/runs.tsv
+  case $1 in warm*) rec=/dev/null;; esac   # untimed warm-up run
   rm -rf st $o*
   (while :; do awk '/MemAvailable/ {print $2}' /proc/meminfo; sleep 2; done) > mem.$1 & local mp=$!
   local s=$(date +%s.%N)
-  ${CORES:+taskset -c 0-$((CORES - 1))} env PYTHONPATH=$DEP $PY -c "from vcfcache.cli import main; main()" annotate -a $C -i in.bcf -o $o \
+  ${CORES:+taskset -c 0-$((CORES - 1))} env PYTHONPATH=$DEP $PY -c "from vcfcache.cli import main; main()" annotate -a $C -i $INP -o $o \
     -y $C/params.snapshot.yaml --statistics light --stats-dir st -v ${3:-} > log.$1.txt 2>&1 || { kill $mp; echo "FAILED $1"; tail -n 5 log.$1.txt; return 1; }
   local e=$(echo "$(date +%s.%N) - $s" | bc); kill $mp
   local miss=$(grep -ho "missing_variants: [0-9]*" -r st | head -1 | cut -d' ' -f2)
   local peak=$(sort -n mem.$1 | head -1 | awk -v t=$MT '{printf "%.1f", (t - $1) / 1048576}')
-  printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" "$SAMPLE" "$1" "$N" "${miss:-NA}" "$e" "$(digest $o)" "$(hostname)" "$peak" | tee -a $OUT/runs.tsv
+  printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" "$SAMPLE" "$1" "$N" "${miss:-NA}" "$e" "$(digest $o)" "$(hostname)" "$peak" | tee -a $rec
 }
-: > $OUT/runs.tsv; : > $OUT/compare.tsv
-ok=1; for k in $ARMS; do vc $k $k || ok=0; done
-vc uncached af001 --uncached || ok=0
-# ---- outputs: every cached arm against the direct run --------------------------------
-if [ -e keep.uncached.bcf ]; then
-  d=$(awk -F'\t' '$2 == "uncached" {print $6}' $OUT/runs.tsv)
-  for k in $ARMS; do [ -e keep.$k.bcf ] || continue
-    if [ $AN = vep116 ] || [ $AN = snpeff ]; then compare keep.uncached.bcf keep.$k.bcf | sed "s/^/$SAMPLE\t$k\t/" >> $OUT/compare.tsv
-    else echo -e "$SAMPLE\t$k\t$([ "$(awk -F'\t' -v k=$k '$2 == k {print $6}' $OUT/runs.tsv)" = "$d" ] && echo identical || echo DIGEST_DIFFERS)" >> $OUT/compare.tsv; fi
+measure() {  # <out folder> <input>: every cached arm, then the direct run, then the comparisons
+  OUT=$1; INP=$2; N=$(bcftools index -n $INP); mkdir -p $OUT
+  : > $OUT/runs.tsv; : > $OUT/compare.tsv
+  for k in $ARMS; do vc $k $k || ok=0; done
+  vc uncached af001 --uncached || ok=0
+  # ---- outputs: every cached arm against the direct run ----
+  if [ -e keep.uncached.bcf ]; then
+    local d=$(awk -F'\t' '$2 == "uncached" {print $6}' $OUT/runs.tsv)
+    for k in $ARMS; do [ -e keep.$k.bcf ] || continue
+      if [ $AN = vep116 ] || [ $AN = snpeff ]; then compare keep.uncached.bcf keep.$k.bcf | sed "s/^/$SAMPLE\t$k\t/" >> $OUT/compare.tsv
+      else echo -e "$SAMPLE\t$k\t$([ "$(awk -F'\t' -v k=$k '$2 == k {print $6}' $OUT/runs.tsv)" = "$d" ] && echo identical || echo DIGEST_DIFFERS)" >> $OUT/compare.tsv; fi
+    done
+    cat $OUT/compare.tsv
+  fi
+  cp log.uncached.txt $OUT/ 2> /dev/null
+}
+ok=1
+if [ -z "$ASSAYS" ]; then measure $OUT in.bcf
+else
+  for a in $ASSAYS; do
+    bcftools view -R ${ABED[$a]} in.bcf -Ob1 -W -o $a.bcf || { echo "FAILED $a input"; exit 1; }
+    log "$a: $(bcftools index -n $a.bcf) of $(bcftools index -n in.bcf) variants"
+    cat $W/c_*.bcf $W/c_*.bcf.csi > /dev/null   # the cache files, into the page cache
+    OUT=$W/warm; INP=$a.bcf; N=$(bcftools index -n $INP)
+    vc warm_uncached af001 --uncached > /dev/null || ok=0
+    case " $ARMS " in *" af001_n10 "*) vc warm_n10 af001_n10 > /dev/null || ok=0;; esac
+    reps=1; [ $a = panel ] && reps=${PANEL_REPS:-3}
+    for r in $(seq 1 $reps); do
+      o=$A/${a}_$SAMPLE; [ $reps -gt 1 ] && o=${o}_r$r
+      measure $o $a.bcf
+    done
   done
-  cat $OUT/compare.tsv
 fi
-cp log.uncached.txt $OUT/ 2> /dev/null
 cd $R; rm -rf $W
 [ $ok = 1 ] && echo DONE || { echo "FAILED arms"; exit 1; }

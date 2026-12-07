@@ -1,6 +1,7 @@
 # vcfcache benchmarks
 
-This folder holds the manuscript benchmark of vcfcache 0.6.0 on whole genomes, and nothing else.
+This folder holds the manuscript benchmark of vcfcache 0.6.0 on whole genomes (and on exomes and
+panels cut from them), and nothing else.
 
 The question is how much faster annotating a whole genome gets when vcfcache supplies the variants it
 has already seen, with output identical to direct annotation. Four annotators are measured, each run
@@ -33,17 +34,19 @@ python benchmarks/harvest.py
 python benchmarks/analyze.py
 ```
 
-`harvest.py` writes a campaign scenario only once all 160 genome runs are complete. `--partial`
+`harvest.py` writes a campaign scenario (or the exomes, or the panels) only once all 160 genome
+runs are complete. `--partial`
 writes unfinished ones too. `analyze.py` needs Python with matplotlib (e.g. the system
 `python3`); the PDFs carry no creation date, so an unchanged input gives byte-identical files.
 
-## Status (2026-12-07): complete
+## Status (2026-12-07)
 
 | Experiment | Cluster | State |
 |---|---|---|
 | Campaign, full scenario | ITCCprod | Done: 40 genomes, 4 annotators, 720 timed runs. |
 | Campaign, light scenario | ITCCprod | Done: 40 genomes, 4 annotators. |
 | Campaign, vanilla scenario | ITCCprod | Done: 40 genomes, 4 annotators. |
+| Exomes and panels | ITCCprod | Running since 2026-12-07 (jobs 4448-4607). |
 | CPU calibration | ITCCdev | Done: 6 genomes, 4 annotators. |
 | Scaling with cores and memory | ITCCdev | Done: 2 genomes, 1-16 cores, 4-16 GB limits. |
 
@@ -80,6 +83,13 @@ sources in 1 kb blocks; it reads the same data and gives identical output.
        of the VEP stack through SnpSift.
      - **light**: ClinVar, gnomAD, dbSNP, REVEL and AlphaMissense. SnpEff takes the first three.
      - **vanilla**: the annotator alone with the same flags (`--hgvs`; SnpEff with its database).
+   - **Exomes and panels** (full scenario): each genome cut to the Twist core exome targets padded by
+     125 bp (78 Mb) and to the ACMG SF v3.3 genes' MANE Select CDS padded by 20 bp (0.42 Mb), with the
+     same caches and arms. One job per annotator and genome runs both assays. Before an assay's
+     first timed run, untimed warm-up runs (the direct run; fastVEP also its 1 kb arm) and a read of
+     the cache files fill the page cache, since short runs would otherwise mostly measure cold
+     reads. Panels run 3 times (the analysis takes the median), exomes once. Results go to
+     `wes_<sample>` and `panel_<sample>_r<n>` next to the genomes' `wgs_<sample>`.
 2. **Calibration** on ITCCdev (AMD EPYC Rome, 16 cores and 31 GB per node).
    - What runs: the full scenario on 6 of the 40 genomes, spanning the miss rates (KPGP-00086,
      KPGP-00128, LP6005442-DNA_B03, LP6005443-DNA_A07, LP6005677-DNA_G01, LP6005592-DNA_C05).
@@ -163,7 +173,8 @@ The scripts are deployed in `/results/fastvep05/cost_model` and run as `appuser`
    (`/results/cohort40/prep`).
 2. `[STACK=light|vanilla] cohort40_submit.sh <deployment>`: annotates the cache parts, then submits
    one measurement job per annotator and genome (`cohort40.sh <deployment> <annotator> measure
-   <sample>`).
+   <sample>`). `ASSAYS="wes panel" cohort40_submit.sh <deployment>` submits the exomes and panels
+   (full scenario; its cache parts must exist).
 3. `cohort40.sh` sources `vep116_stack.sh` and `snpeff_stack.sh` for the two annotators' command
    lines and compares outputs with `vep116_compare.py` and `snpeff_compare.py`. Results go to
    `/results/cohort40/<annotator>[_<scenario>]/wgs_<sample>/{runs,compare}.tsv`.
@@ -192,6 +203,7 @@ Their builders are in the git history (`git show cac6639bc:<path>`):
 | VEP and SnpEff cache parts `bp`, `new` (`/results/{vep116,snpeff}/mission/parts`) | `benchmarks/gather_engine/cost_model/wgs_mission_vep116.sh`, `wgs_mission_snpeff.sh` (part mode) |
 | Template caches (`/results/fastvep05/caches`, `/results/veprs05/caches`) | `benchmarks/gather_engine/prep/build_fastvep_cache.sh`; vep-rs: `/results/veprs05/build_cache.sh` on the cluster |
 | Annotator installs | `benchmarks/gather_engine/prep/{dl,install}_{fastvep,vep}.sh` |
+| Exome and panel regions (`/results/fastvep05/cost_model/regions`; md5 `f75e8443…` exome, `766f0534…` panel) | `benchmarks/prepare_assay_data.py` (Twist core exome targets hg38; ACMG SF v3.3 genes on Ensembl 115 MANE Select CDS) |
 
 The gnomAD AF ≥ 1% blueprint is vcfcache's public Zenodo blueprint
 (`resources/zenodo/blueprints/metadata_bp_gnomad_v4.1_GRCh38_joint_af001.yaml`).
