@@ -34,15 +34,16 @@ python benchmarks/analyze.py
 ```
 
 `harvest.py` writes a campaign scenario only once all 160 genome runs are complete. `--partial`
-writes unfinished ones too.
+writes unfinished ones too. `analyze.py` needs Python with matplotlib (e.g. the system
+`python3`); the PDFs carry no creation date, so an unchanged input gives byte-identical files.
 
-## Status (2026-12-05)
+## Status (2026-12-07): complete
 
 | Experiment | Cluster | State |
 |---|---|---|
 | Campaign, full scenario | ITCCprod | Done: 40 genomes, 4 annotators, 720 timed runs. |
 | Campaign, light scenario | ITCCprod | Done: 40 genomes, 4 annotators. |
-| Campaign, vanilla scenario | ITCCprod | Running: 36 of 160 genome runs done. |
+| Campaign, vanilla scenario | ITCCprod | Done: 40 genomes, 4 annotators. |
 | CPU calibration | ITCCdev | Done: 6 genomes, 4 annotators. |
 | Scaling with cores and memory | ITCCdev | Done: 2 genomes, 1-16 cores, 4-16 GB limits. |
 
@@ -120,6 +121,23 @@ Full tables are in `results/*.md`. Speedup is D / C, the median over the 40 geno
   - The slower an annotator is per variant, the closer the speedup comes to the ideal D / (R + m·D),
     where every miss costs what it costs in the direct run.
   - The genomes with the most misses (African, up to 21%) gain least.
+- **Scenarios** (`scenarios_table.md`, `scenarios_figure.png`; per genome:
+  `campaign_{vanilla,light,full}_table.md`): the same 40 genomes with 0, 5 and 11 sources (SnpEff 0, 3,
+  8). Medians over the genomes, vanilla / light / full:
+
+  | Annotator | Direct, min | AF ≥ 1% cache | Rerun |
+  |---|---|---|---|
+  | fastVEP, misses at 65 kb | 1.9 / 9.6 / 11.5 | 2.00x / 1.92x / 1.95x | 2.3x / 9.7x / 11.1x |
+  | fastVEP, misses at 1 kb | – / 9.6 / 11.5 | – / 3.87x / 3.55x | – |
+  | vep-rs | 1.6 / 41.7 / 47.0 | 2.06x / 6.46x / 6.85x | 3.0x / 63x / 56x |
+  | Ensembl VEP | 137 / 193 / 243 | 12.4x / 11.8x / 12.2x | 218x / 222x / 243x |
+  | SnpEff | 95 / 100 / 100 | 8.53x / 8.51x / 8.00x | 61x / 56x / 54x |
+
+  - Ensembl VEP and SnpEff spend most of their time on their own work (consequences, HGVS), so
+    vcfcache gives them the same speedup with or without sources.
+  - fastVEP and vep-rs annotate a bare genome in under 2 minutes; there vcfcache's own step (30-60 s
+    per genome) bounds the speedup to 2-3x. Their sources are what makes them slow, and vcfcache saves
+    most of that time: vep-rs 40 of 47 minutes per genome in the full scenario.
 - **Calibration** (`calibration_table.md`, `calibration_figure.png`):
   - The newer AMD EPYC runs every annotator 1.8-2.6x faster.
   - Ensembl VEP and SnpEff keep their speedups.
