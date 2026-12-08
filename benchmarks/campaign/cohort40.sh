@@ -35,7 +35,13 @@
 # (panels: PANEL_REPS repeats, default 3, to .../panel_<sample>_r<n>). Before an assay's first timed
 # run, untimed warm-up runs (the direct run, and for fastVEP the 1 kb arm) and a read of the cache
 # files put sources and caches in the page cache: short runs would otherwise mostly measure cold reads.
-# Usage: [STACK=light|vanilla] [ASSAYS="wes panel"] cohort40.sh <deployment> <fastvep|veprs|vep116|snpeff> part <bp|new|extra> <k> | measure <sample> | test <chr:from-to>
+# ASSAYS may also name wgs (the whole genome, as without ASSAYS) to measure it in the same job.
+# Version check (VCHECK=1, measure mode, full stack): only the af001 arm (fastVEP also af001_n10),
+# each run with vcfcache 0.5.5 (D05) and 0.6.0 (the deployment) in the order 0.5.5, 0.6.0, 0.6.0,
+# 0.5.5 (arms v055-<cache>, v060-<cache>, ...-2), then the direct run with 0.6.0; to
+# /results/cohort40/vcheck/<an>/<assay>_<sample>, runs.tsv with two more columns: output bytes and
+# output records.
+# Usage: [STACK=light|vanilla] [ASSAYS="wes panel"] [VCHECK=1] cohort40.sh <deployment> <fastvep|veprs|vep116|snpeff> part <bp|new|extra> <k> | measure <sample> | test <chr:from-to>
 set -uo pipefail
 DEP=$1; AN=$2; MODE=$3
 STACK=${STACK:-full}; case $STACK in full) SX="";; light|vanilla) SX=_$STACK;; *) echo "unknown stack $STACK"; exit 1;; esac
@@ -252,8 +258,15 @@ fi
 SAMPLE=$4; OUT=$A/wgs_$SAMPLE; [ -n "${SCALE:-}" ] && OUT=/results/scale/$AN/$SCALE/wgs_$SAMPLE
 ASSAYS=${ASSAYS:-}; RGD=$CM/regions
 declare -A ABED=([wes]=$RGD/twist_human_core_exome_hg38.chr1-22-X.pad125.merged.bed [panel]=$RGD/acmg_sf_v3.3.ensembl115.mane_select_cds_pad20.bed)
-for a in $ASSAYS; do test -e "${ABED[$a]:-/nonexistent}" || { echo "unknown assay $a or missing bed"; exit 1; }; done
+for a in $ASSAYS; do [ $a = wgs ] || test -e "${ABED[$a]:-/nonexistent}" || { echo "unknown assay $a or missing bed"; exit 1; }; done
 [ -n "$ASSAYS" ] && { [ $STACK = full ] && [ -z "${SCALE:-}" ] || { echo "assays: full stack, no scaling"; exit 1; }; }
+VCHECK=${VCHECK:-}; D05=/results/deployment/vcfcache-0.5.5
+if [ -n "$VCHECK" ]; then
+  [ $STACK = full ] && [ -z "${SCALE:-}" ] || { echo "vcheck: full stack, no scaling"; exit 1; }
+  grep -q '"0.5.5"' $D05/vcfcache/__init__.py || { echo "vcfcache 0.5.5 missing in $D05"; exit 1; }
+  A=/results/cohort40/vcheck/$AN; OUT=$A/wgs_$SAMPLE
+  ARMS=""; for k in af001 $([ $AN = fastvep ] && echo af001_n10); do ARMS="$ARMS v055-$k v060-$k v060-$k-2 v055-$k-2"; done
+fi
 IN=$(awk -F'\t' -v s=$SAMPLE '$2 == s && $5 == "GRCh38" {print $6}' $PR/samples.tsv); test -n "$IN" || { echo "unknown sample $SAMPLE"; exit 1; }
 for s in bp new extra; do for f in $PR/$s-*.regions; do b=$(basename ${f%.regions})
   test -e $(partdir $s)/$b.bcf.csi || { echo "missing part $b"; exit 1; }; done; done
@@ -289,23 +302,25 @@ log "caches of $SAMPLE: cohort $(bcftools index -n c_cohort.bcf), rerun $(bcftoo
 # ---- runs ------------------------------------------------------------------
 digest() { bcftools view -H $1 | awk -F'\t' 'BEGIN{OFS="\t"} {n=split($8,a,";"); asort(a); s=a[1]; for(i=2;i<=n;i++) s=s";"a[i]; $8=s; print}' | md5sum | cut -c1-12; }
 MT=$(awk '/MemTotal/ {print $2}' /proc/meminfo)
+cache_of() { local c=${1#v05[5]-}; c=${c#v060-}; echo ${c%-2}; }   # arm -> cache (version check)
 vc() {  # arm cache [--uncached]: wall, misses, peak memory in use on the node; keeps the output
-  local C=$W/caches/$2/cache/$2 o=keep.$1.bcf rec=$OUT/runs.tsv
+  local C=$W/caches/$2/cache/$2 o=keep.$1.bcf rec=$OUT/runs.tsv dep=$DEP
+  case $1 in v055-*) dep=$D05;; esac
   case $1 in warm*) rec=/dev/null;; esac   # untimed warm-up run
   rm -rf st $o*
   (while :; do awk '/MemAvailable/ {print $2}' /proc/meminfo; sleep 2; done) > mem.$1 & local mp=$!
   local s=$(date +%s.%N)
-  ${CORES:+taskset -c 0-$((CORES - 1))} env PYTHONPATH=$DEP $PY -c "from vcfcache.cli import main; main()" annotate -a $C -i $INP -o $o \
+  ${CORES:+taskset -c 0-$((CORES - 1))} env PYTHONPATH=$dep $PY -c "from vcfcache.cli import main; main()" annotate -a $C -i $INP -o $o \
     -y $C/params.snapshot.yaml --statistics light --stats-dir st -v ${3:-} > log.$1.txt 2>&1 || { kill $mp; echo "FAILED $1"; tail -n 5 log.$1.txt; return 1; }
   local e=$(echo "$(date +%s.%N) - $s" | bc); kill $mp
   local miss=$(grep -ho "missing_variants: [0-9]*" -r st | head -1 | cut -d' ' -f2)
   local peak=$(sort -n mem.$1 | head -1 | awk -v t=$MT '{printf "%.1f", (t - $1) / 1048576}')
-  printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" "$SAMPLE" "$1" "$N" "${miss:-NA}" "$e" "$(digest $o)" "$(hostname)" "$peak" | tee -a $rec
+  printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" "$SAMPLE" "$1" "$N" "${miss:-NA}" "$e" "$(digest $o)" "$(hostname)" "$peak${VCHECK:+	$(stat -c %s $o)	$(bcftools view -H $o | wc -l)}" | tee -a $rec
 }
 measure() {  # <out folder> <input>: every cached arm, then the direct run, then the comparisons
   OUT=$1; INP=$2; N=$(bcftools index -n $INP); mkdir -p $OUT
   : > $OUT/runs.tsv; : > $OUT/compare.tsv
-  for k in $ARMS; do vc $k $k || ok=0; done
+  for k in $ARMS; do vc $k $(cache_of $k) || ok=0; done
   vc uncached af001 --uncached || ok=0
   # ---- outputs: every cached arm against the direct run ----
   if [ -e keep.uncached.bcf ]; then
@@ -322,12 +337,13 @@ ok=1
 if [ -z "$ASSAYS" ]; then measure $OUT in.bcf
 else
   for a in $ASSAYS; do
+    [ $a = wgs ] && { measure $OUT in.bcf; continue; }
     bcftools view -R ${ABED[$a]} in.bcf -Ob1 -W -o $a.bcf || { echo "FAILED $a input"; exit 1; }
     log "$a: $(bcftools index -n $a.bcf) of $(bcftools index -n in.bcf) variants"
     cat $W/c_*.bcf $W/c_*.bcf.csi > /dev/null   # the cache files, into the page cache
     OUT=$W/warm; INP=$a.bcf; N=$(bcftools index -n $INP)
     vc warm_uncached af001 --uncached > /dev/null || ok=0
-    case " $ARMS " in *" af001_n10 "*) vc warm_n10 af001_n10 > /dev/null || ok=0;; esac
+    [ $AN = fastvep ] && [ $STACK = full ] && { vc warm_n10 af001_n10 > /dev/null || ok=0; }
     reps=1; [ $a = panel ] && reps=${PANEL_REPS:-3}
     for r in $(seq 1 $reps); do
       o=$A/${a}_$SAMPLE; [ $reps -gt 1 ] && o=${o}_r$r
