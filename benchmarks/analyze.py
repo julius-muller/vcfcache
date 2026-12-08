@@ -253,6 +253,7 @@ def campaign_rows(pts: list[dict], scenario: str) -> list[dict]:
     return out
 
 
+ASSAY_NOUN = {"wgs": "genome", "wes": "exome", "panel": "panel"}
 ASSAY_TITLE = {
     "wgs": "40 whole genomes",
     "wes": "exomes: the 40 genomes restricted to the Twist core exome (pad 125)",
@@ -930,9 +931,7 @@ def campaign_figure(pts: list[dict], scenario: str, assay: str = "wgs") -> None:
             fontsize=9,
             color=INK,
         )
-        ax.set_xlabel(
-            f"Misses (% of the {'genome' if assay == 'wgs' else assay}'s variants)"
-        )
+        ax.set_xlabel(f"Misses (% of the {ASSAY_NOUN[assay]}'s variants)")
     axes[0].set_ylabel("Speed-up over direct annotation  D / C")
     h = [
         Line2D(
@@ -995,8 +994,12 @@ def campaign_figure(pts: list[dict], scenario: str, assay: str = "wgs") -> None:
         bbox_to_anchor=(0.5, -0.01),
     )
     fig.suptitle(
-        f"{scenario.capitalize()} scenario, {ASSAY_TITLE[assay]} (20 KPGP, 20 SGDP): speed-up "
-        "against miss rate, one point per genome and cache",
+        (
+            f"{scenario.capitalize()} scenario, 40 whole genomes (20 KPGP, 20 SGDP)"
+            if assay == "wgs"
+            else f"{ASSAY_NOUN[assay].capitalize()}s of the 40 genomes (full scenario)"
+        )
+        + ": speed-up against miss rate, one point per genome and cache",
         x=0.01,
         ha="left",
         fontsize=10,
@@ -1219,6 +1222,7 @@ def comparison_figure(
         ncol=6,
         frameon=False,
         fontsize=7.6,
+        handlelength=3.6,
         labelcolor=INK,
         bbox_to_anchor=(0.5, -0.005),
     )

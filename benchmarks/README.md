@@ -39,14 +39,14 @@ runs are complete. `--partial`
 writes unfinished ones too. `analyze.py` needs Python with matplotlib (e.g. the system
 `python3`); the PDFs carry no creation date, so an unchanged input gives byte-identical files.
 
-## Status (2026-12-07)
+## Status (2026-12-08)
 
 | Experiment | Cluster | State |
 |---|---|---|
 | Campaign, full scenario | ITCCprod | Done: 40 genomes, 4 annotators, 720 timed runs. |
 | Campaign, light scenario | ITCCprod | Done: 40 genomes, 4 annotators. |
 | Campaign, vanilla scenario | ITCCprod | Done: 40 genomes, 4 annotators. |
-| Exomes and panels | ITCCprod | Running since 2026-12-07 (jobs 4448-4607). |
+| Exomes and panels | ITCCprod | Done: 40 genomes, 4 annotators, jobs 4448-4607; panels 3 repeats. |
 | CPU calibration | ITCCdev | Done: 6 genomes, 4 annotators. |
 | Scaling with cores and memory | ITCCdev | Done: 2 genomes, 1-16 cores, 4-16 GB limits. |
 
@@ -148,6 +148,30 @@ Full tables are in `results/*.md`. Speedup is D / C, the median over the 40 geno
   - fastVEP and vep-rs annotate a bare genome in under 2 minutes; there vcfcache's own step (30-60 s
     per genome) bounds the speedup to 2-3x. Their sources are what makes them slow, and vcfcache saves
     most of that time: vep-rs 40 of 47 minutes per genome in the full scenario.
+- **Exomes and panels** (`assays_table.md`, `assays_figure.png`; per genome:
+  `assay_{wes,panel}_table.md`): each genome cut to the Twist core exome (74-109 k variants) and to
+  the ACMG SF v3.3 CDS (205-345 variants), full scenario. Medians over the genomes, panel / exome /
+  genome:
+
+  | Annotator | Direct | AF ≥ 1% cache | Cohort cache | Rerun |
+  |---|---|---|---|---|
+  | fastVEP, misses at 65 kb | 7 s / 4 min / 12 min | 1.07x / 2.62x / 1.95x | 1.08x / 2.86x / 1.80x | 1.2x / 18x / 11x |
+  | fastVEP, misses at 1 kb | 7 s / 4 min / 12 min | 0.43x / 3.86x / 3.55x | 0.43x / 4.22x / 3.64x | – |
+  | vep-rs | 14 s / 3 min / 47 min | 1.11x / 4.31x / 6.85x | 1.15x / 4.82x / 8.58x | 1.7x / 9.9x / 56x |
+  | Ensembl VEP | 48 s / 9 min / 243 min | 2.34x / 2.90x / 12.2x | 2.39x / 2.93x / 15.8x | 8.8x / 47x / 243x |
+  | SnpEff | 111 s / 6 min / 100 min | 1.22x / 1.92x / 8.00x | 1.21x / 2.09x / 9.27x | 1.3x / 4.0x / 54x |
+
+  - Exome misses: median 6.4% against the AF ≥ 1% cache, up to 29% in African genomes.
+  - On exomes every annotator gains 2-4x, fastVEP most with 1 kb miss sources. Ensembl VEP reaches
+    only 25% of the ideal there: a cached run takes about 190 s, of which 12 s is vcfcache, for some
+    5,000 misses spread over the exome (cost per miss 4.9x a direct variant). On panels its start-up
+    (direct 48 s for 270 variants) is what vcfcache saves, 2.3x.
+  - Panels: the annotators' fixed start-up dominates (SnpEff loads its database for about 85 s on
+    every run), so the cache gains little: 1.1-1.2x for fastVEP, vep-rs and SnpEff. fastVEP's 1 kb
+    miss sources cost about 10 s of index loading and make panels slower (0.43x); panels and single
+    chromosomes need the 65 kb sources.
+  - All 2,240 cached exome and panel runs (560 exome, 1,680 panel) pass the output checks (fastVEP and vep-rs identical, VEP
+    only HGNC_ID, SnpEff only INFO tag order).
 - **Calibration** (`calibration_table.md`, `calibration_figure.png`):
   - The newer AMD EPYC runs every annotator 1.8-2.6x faster.
   - Ensembl VEP and SnpEff keep their speedups.
