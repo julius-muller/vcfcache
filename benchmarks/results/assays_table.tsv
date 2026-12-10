@@ -1,0 +1,43 @@
+assay	annotator	cache	miss_width	variants	direct_s	rerun_s	cached_s	saved_s	speedup	speedup_q1	speedup_q3
+panel	fastVEP 0.5.0	gnomAD AF>=1%	65 kb	270	6.5	5.5	6.0	0.4	1.07	1.03	1.12
+panel	fastVEP 0.5.0	gnomAD AF>=1%	1 kb	270	6.5	5.5	15.4	-8.9	0.43	0.41	0.44
+panel	fastVEP 0.5.0	cohort	65 kb	270	6.5	5.5	6.0	0.5	1.08	1.05	1.12
+panel	fastVEP 0.5.0	cohort	1 kb	270	6.5	5.5	15.2	-8.7	0.43	0.41	0.45
+panel	fastVEP 0.5.0	rerun (all hits)	-	270	6.5	5.5	5.5	1.1	1.20	1.16	1.23
+panel	vep-rs 0.5.0	gnomAD AF>=1%	-	270	14.2	8.4	12.6	1.4	1.11	1.05	1.19
+panel	vep-rs 0.5.0	cohort	-	270	14.2	8.4	12.7	1.8	1.15	1.09	1.20
+panel	vep-rs 0.5.0	rerun (all hits)	-	270	14.2	8.4	8.4	5.7	1.69	1.64	1.75
+panel	Ensembl VEP 116.3	gnomAD AF>=1%	-	270	48.1	5.4	20.2	27.2	2.34	2.00	2.68
+panel	Ensembl VEP 116.3	cohort	-	270	48.1	5.4	19.2	27.5	2.39	2.23	2.94
+panel	Ensembl VEP 116.3	rerun (all hits)	-	270	48.1	5.4	5.4	42.5	8.75	8.28	9.23
+panel	SnpEff 5.4c	gnomAD AF>=1%	-	270	111.3	87.3	91.5	20.2	1.22	1.14	1.28
+panel	SnpEff 5.4c	cohort	-	270	111.3	87.3	93.0	20.0	1.21	1.14	1.28
+panel	SnpEff 5.4c	rerun (all hits)	-	270	111.3	87.3	87.3	24.1	1.27	1.22	1.33
+wes	fastVEP 0.5.0	gnomAD AF>=1%	65 kb	81805	245.4	13.6	93.2	152.2	2.62	2.42	2.83
+wes	fastVEP 0.5.0	gnomAD AF>=1%	1 kb	81805	245.4	13.6	64.5	180.6	3.86	3.60	4.07
+wes	fastVEP 0.5.0	cohort	65 kb	81805	245.4	13.6	86.9	159.8	2.86	2.66	3.07
+wes	fastVEP 0.5.0	cohort	1 kb	81805	245.4	13.6	57.5	186.5	4.22	3.89	4.52
+wes	fastVEP 0.5.0	rerun (all hits)	-	81805	245.4	13.6	13.6	232.2	18.00	17.12	18.95
+wes	vep-rs 0.5.0	gnomAD AF>=1%	-	81805	151.1	15.2	35.1	113.3	4.31	3.83	4.58
+wes	vep-rs 0.5.0	cohort	-	81805	151.1	15.2	31.1	118.1	4.82	4.41	4.99
+wes	vep-rs 0.5.0	rerun (all hits)	-	81805	151.1	15.2	15.2	136.2	9.87	9.39	10.25
+wes	Ensembl VEP 116.3	gnomAD AF>=1%	-	81805	560.5	11.9	192.5	370.5	2.90	2.76	3.01
+wes	Ensembl VEP 116.3	cohort	-	81805	560.5	11.9	189.2	374.3	2.93	2.84	3.03
+wes	Ensembl VEP 116.3	rerun (all hits)	-	81805	560.5	11.9	11.9	548.6	47.39	44.18	49.69
+wes	SnpEff 5.4c	gnomAD AF>=1%	-	81805	377.5	93.3	195.5	180.0	1.92	1.86	2.00
+wes	SnpEff 5.4c	cohort	-	81805	377.5	93.3	178.8	196.1	2.09	1.97	2.25
+wes	SnpEff 5.4c	rerun (all hits)	-	81805	377.5	93.3	93.3	284.1	4.03	3.94	4.18
+wgs	fastVEP 0.5.0	gnomAD AF>=1%	65 kb	4825714	691.6	62.2	350.9	340.1	1.95	1.84	2.05
+wgs	fastVEP 0.5.0	gnomAD AF>=1%	1 kb	4825714	691.6	62.2	193.2	491.6	3.55	3.30	3.74
+wgs	fastVEP 0.5.0	cohort	65 kb	4825714	691.6	62.2	378.4	309.5	1.80	1.73	1.90
+wgs	fastVEP 0.5.0	cohort	1 kb	4825714	691.6	62.2	185.3	501.8	3.64	3.46	3.95
+wgs	fastVEP 0.5.0	rerun (all hits)	-	4825714	691.6	62.2	62.2	628.9	11.05	10.93	11.48
+wgs	vep-rs 0.5.0	gnomAD AF>=1%	-	4825714	2818.1	51.0	409.3	2414.2	6.85	6.08	7.71
+wgs	vep-rs 0.5.0	cohort	-	4825714	2818.1	51.0	327.8	2484.1	8.58	7.82	9.55
+wgs	vep-rs 0.5.0	rerun (all hits)	-	4825714	2818.1	51.0	51.0	2766.2	55.99	52.97	58.81
+wgs	Ensembl VEP 116.3	gnomAD AF>=1%	-	4825714	14557.8	59.4	1168.7	13322.8	12.15	10.39	13.45
+wgs	Ensembl VEP 116.3	cohort	-	4825714	14557.8	59.4	870.9	13634.6	15.80	14.25	18.28
+wgs	Ensembl VEP 116.3	rerun (all hits)	-	4825714	14557.8	59.4	59.4	14498.4	242.55	231.02	247.01
+wgs	SnpEff 5.4c	gnomAD AF>=1%	-	4825714	5984.4	112.6	777.1	5311.7	8.00	7.14	8.58
+wgs	SnpEff 5.4c	cohort	-	4825714	5984.4	112.6	659.8	5418.2	9.27	8.26	10.29
+wgs	SnpEff 5.4c	rerun (all hits)	-	4825714	5984.4	112.6	112.6	5868.6	54.23	51.02	60.22

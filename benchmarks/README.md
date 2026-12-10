@@ -1,348 +1,234 @@
-# VCFcache publication benchmarks
+# vcfcache benchmarks
 
-This directory contains the reproducible preparation and execution plan for the
-VCFcache publication benchmarks. Large datasets and results are kept outside Git
-under `/mnt/data/vcfcache_benchmarks`.
+This folder holds the manuscript benchmark of vcfcache 0.6.0 on whole genomes (and on exomes and
+panels cut from them), and nothing else.
 
-The small, non-publication fastVEP diagnostic is documented separately in
-[fastvep_pilot/README.md](fastvep_pilot/README.md). It runs on ITCCcloud_dev and
-does not consume production Slurm workers.
+The question is how much faster annotating a whole genome gets when vcfcache supplies the variants it
+has already seen, with output identical to direct annotation. Four annotators are measured, each run
+as its authors ship or recommend it:
 
-Publication and repository plots are rendered exclusively in R with ggplot2.
-See [figures/README.md](figures/README.md) for immutable source snapshots,
-current drafts, and the refresh workflow. The older Python SVG functions are
-retained only as diagnostic/compatibility utilities and are not publication
-plotting backends.
+- fastVEP 0.5.0
+- vep-rs 0.5.0
+- Ensembl VEP 116.3
+- SnpEff 5.4c with SnpSift
 
-## Documents
+Earlier benchmarks were made with older versions and setups. They were removed on 2026-12-04 and
+remain in the git history: the last commit that holds them is `cac6639bc`.
 
-**Start here for results.** [results/](results/) is the benchmark record: what
-was measured, whether it is usable, and the untouched tool output it came from.
-It holds no code — a [history log](results/README.md),
-[guidelines](results/GUIDELINES.md), the current [plan](results/PLAN.md), and
-`results/raw/`.
+## Layout
 
-Still current, alongside this file:
-
-- [MATERIALS_AND_METHODS.md](MATERIALS_AND_METHODS.md): publication-ready
-  methods draft, with explicit placeholders for the final full-cohort run.
-- [SOURCE_PROVENANCE.md](SOURCE_PROVENANCE.md): source releases, citations,
-  checksum chain, data-use notes, and submission-time provenance gate.
-- [EXTERNAL_COHORT_SIMILARITY.md](EXTERNAL_COHORT_SIMILARITY.md): exact
-  allele-level Jaccard and directional sharing checks for representative
-  external WGS pairs.
-- [manifests/](manifests/): tracked machine-readable source, sample-selection,
-  interval, and bundled-Zenodo-cache snapshots for peer review and deposition.
-- [figures/](figures/): provenance-tracked source snapshots and the canonical
-  R/ggplot2 plotting workflow.
-
-[docs/](docs/) keeps the earlier design and results documents. They record how
-the benchmarks got to their present shape and several are still cited for frozen
-claims, but where they disagree with `results/`, `results/` is current. Note in
-particular that the GIAB cohort described in `docs/DATA_SETUP.md` was **dropped**
-and supports no claim, and that `docs/PLAN.md` and
-`docs/ANNOTATOR_FOLLOWUP_PLAN.md` are superseded by
-[results/PLAN.md](results/PLAN.md).
-
-## Where things live
-
-The scripts here accumulated one campaign at a time and are deliberately left
-where they are, since the figure pipeline, tests and frozen claims reference
-them by path. They follow a naming convention:
-
-| prefix | role |
+| Path | What it is |
 |---|---|
-| `prepare_*.py` | build cohorts, regions and node-local tool installs |
-| `run_*.py` | execute a campaign, one task per sample/condition |
-| `analyze_*.py` | fit models and derive tables from campaign output |
-| `slurm_*.sh`, `stage_*.sh` | submission and staging wrappers |
-| `collect_*.py`, `validate_*.py`, `recover_*.py` | assemble, check and repair campaign output |
+| `data/runs.tsv` | One row per timed run: the raw measurements. |
+| `data/compare.tsv` | One row per cached run and comparison category (cached against direct output). |
+| `data/genomes.tsv` | The genomes and how many of their variants miss each cache. |
+| `results/` | Tables (`.md`, `.tsv`) and figures (`.png`, `.pdf`), all made by `analyze.py`. |
+| `harvest.py` | Fetches the per-genome result files from both clusters, read only over ssh, and writes `data/`. |
+| `analyze.py` | Checks `data/` and writes `results/`. It needs matplotlib for the figures (`--no-figure` skips them). |
+| `readme_figure.py` | Draws the main README figure (`docs/vcfcache_speedup{,_dark}.png`) from `results/assays_table.tsv`. |
+| `campaign/` | The scripts that ran the benchmark on the Slurm clusters (see [Reproducing](#reproducing)). |
 
-Subdirectories: `config/` and `manifests/` (inputs and frozen snapshots),
-`vep_plugins/` (the `SyntheticDelay.pm` cost sweep), `figures/` (R plotting and
-source snapshots), `fastvep_pilot/` (a separate non-publication diagnostic),
-`external_assay_v3/` (the Panel/WES extension), `docs/` (earlier design
-documents) and `results/` (the benchmark record).
-
-## Prepare the public VCF cohort
+To refresh everything after new runs finish:
 
 ```bash
-.venv/bin/python benchmarks/prepare_data.py preflight
-.venv/bin/python benchmarks/prepare_data.py select
-.venv/bin/python benchmarks/prepare_data.py smoke
-.venv/bin/python benchmarks/prepare_data.py all
+python benchmarks/harvest.py
+python benchmarks/analyze.py
 ```
 
-The default cohort contains 50 unrelated 1000 Genomes samples (10 from each
-superpopulation, sex-balanced) and the seven GIAB v4.2.1 GRCh38 benchmark
-genomes. Final inputs are sorted, BGZF-compressed, tabix-indexed, single-sample
-VCFs covering autosomes 1–22.
+`harvest.py` writes a campaign scenario (or the exomes, or the panels) only once all 160 genome
+runs are complete. `--partial`
+writes unfinished ones too. `analyze.py` needs Python with matplotlib (e.g. the system
+`python3`); the PDFs carry no creation date, so an unchanged input gives byte-identical files.
 
-The script still prepares both, but **neither cohort supports a manuscript
-claim**. GIAB was dropped early, and the 1000 Genomes campaigns were superseded
-by the held-out KPGP, SGDP and PGP genomes, which share no samples with the
-gnomAD blueprint the caches are built over. See
-[results/README.md](results/README.md).
+## Status (2026-12-08)
 
-All stages are resumable. Successfully verified downloads and completed
-chromosome/sample outputs are skipped on subsequent invocations.
+| Experiment | Cluster | State |
+|---|---|---|
+| Campaign, full scenario | ITCCprod | Done: 40 genomes, 4 annotators, 720 timed runs. |
+| Campaign, light scenario | ITCCprod | Done: 40 genomes, 4 annotators. |
+| Campaign, vanilla scenario | ITCCprod | Done: 40 genomes, 4 annotators. |
+| Exomes and panels | ITCCprod | Done: 40 genomes, 4 annotators, jobs 4448-4607; panels 3 repeats. |
+| CPU calibration | ITCCdev | Done: 6 genomes, 4 annotators. |
+| Scaling with cores and memory | ITCCdev | Done: 2 genomes, 1-16 cores, 4-16 GB limits. |
 
-After QC, all files are also available through the flat, non-duplicating
-directory `/mnt/data/vcfcache_benchmarks/samples/GRCh38/all`.
+## What was measured
 
-## Prepare the assay-size and HPRC R2 cohorts
+### Arms
 
-The second preparation pipeline leaves the original 57-sample cohort immutable
-and adds three assay/robustness cohorts:
+Every genome runs one direct (uncached) annotation and several cached ones. All arms of a genome run
+in one job on one exclusive node: the cached arms first, the direct run last.
 
-- 20 population-stratified HPRC Release 2 graph-derived GRCh38 VCFs;
-- 50 matched capture-like WES VCFs using the official Twist Human Core Exome
-  hg38 targets padded by 125 bp, calibrated to approximately 80,000 variants;
-- 50 matched strict-target WES controls using the unpadded Twist BED; and
-- 50 matched small-panel VCFs covering the 84 ACMG SF v3.3 genes, defined as
-  Ensembl 115 MANE Select coding sequence plus 20 bp on each side.
+| Arm | Cache | Misses |
+|---|---|---|
+| `uncached` | none: direct annotation, the baseline D | all |
+| `af001` | the public gnomAD v4.1 joint blueprint, AF ≥ 1% (18.9 M sites) | 5.3-21% of a genome, median 7.6% |
+| `cohort` | the blueprint plus 6 training genomes (3 KPGP, 3 SGDP, not among the 40) | median 5.1% |
+| `rerun` | the cohort cache plus the genome itself, so vcfcache's own cost R | none |
+| `af001_n10`, `cohort_n10` | fastVEP only: as above, with the misses annotated from 1 kb copies of the same sources | as above |
 
-The word "independent" is intentionally not used here. The HPRC selection also
-uses 1000 Genomes identities, while the WES and panel inputs are interval
-subsets of the primary 1000 Genomes genomes. See the emergency validity
-assessment in `docs/CACHE_STRATEGY_COMPARISON.md` before interpreting bundled-cache
-hit rates.
+fastVEP reads its sources in blocks of genome and pays per block opened. The direct run always uses
+the advised 65 kb blocks. Only the miss step of a cached run may read a second copy of the same
+sources in 1 kb blocks; it reads the same data and gives identical output.
 
-The matched WES and panel cohorts use chromosomes 1–22 and X. The official
-1000 Genomes chrX callset is prepared as assay-only shards, so the established
-autosomal WGS cohort does not change.
+### Experiments
 
-```bash
-.venv/bin/python benchmarks/prepare_assay_data.py preflight
-.venv/bin/python benchmarks/prepare_assay_data.py download --workers 3
-.venv/bin/python benchmarks/prepare_assay_data.py select-hprc
-.venv/bin/python benchmarks/prepare_assay_data.py regions
-.venv/bin/python benchmarks/prepare_assay_data.py prepare-x
-.venv/bin/python benchmarks/prepare_assay_data.py prepare-hprc
-.venv/bin/python benchmarks/prepare_assay_data.py prepare-wes --workers 4
-.venv/bin/python benchmarks/prepare_assay_data.py prepare-wes-targets --workers 4
-.venv/bin/python benchmarks/prepare_assay_data.py prepare-panel --workers 4
-.venv/bin/python benchmarks/prepare_assay_data.py qc
-```
+1. **Campaign** on ITCCprod (Intel Xeon Broadwell, 16 cores and 30 GB per node).
+   - Genomes: 40 whole GRCh38 genomes, 20 KPGP (Korean) and 20 SGDP (worldwide), 4.5-6.2 M variants
+     each.
+   - Settings: annotators and bcftools run with 8 threads or forks; one run per arm.
+   - Scenarios:
+     - **full**: the reference pipeline. ClinVar, gnomAD v4.1 exomes, dbSNP 156, SpliceAI and PhyloP
+       (taken from the gnomAD exomes files), REVEL 1.3, AlphaMissense, pLI, LoFtool and the GWAS
+       Catalog, plus two mock custom tracks of about 95 M rows standing in for in-house predictions.
+       fastVEP reads its own source set (also OMIM and RepeatMasker). SnpEff takes the 8 VCF sources
+       of the VEP stack through SnpSift.
+     - **light**: ClinVar, gnomAD, dbSNP, REVEL and AlphaMissense. SnpEff takes the first three.
+     - **vanilla**: the annotator alone with the same flags (`--hgvs`; SnpEff with its database).
+   - **Exomes and panels** (full scenario): each genome cut to the Twist core exome targets padded by
+     125 bp (78 Mb) and to the ACMG SF v3.3 genes' MANE Select CDS padded by 20 bp (0.42 Mb), with the
+     same caches and arms. One job per annotator and genome runs both assays. Before an assay's
+     first timed run, untimed warm-up runs (the direct run; fastVEP also its 1 kb arm) and a read of
+     the cache files fill the page cache, since short runs would otherwise mostly measure cold
+     reads. Panels run 3 times (the analysis takes the median), exomes once. Results go to
+     `wes_<sample>` and `panel_<sample>_r<n>` next to the genomes' `wgs_<sample>`.
+2. **Calibration** on ITCCdev (AMD EPYC Rome, 16 cores and 31 GB per node).
+   - What runs: the full scenario on 6 of the 40 genomes, spanning the miss rates (KPGP-00086,
+     KPGP-00128, LP6005442-DNA_B03, LP6005443-DNA_A07, LP6005677-DNA_G01, LP6005592-DNA_C05).
+   - Question: do the speedups hold on another CPU generation?
+3. **Scaling** on ITCCdev.
+   - Genomes: KPGP-00128 (8.2% misses) and LP6005592-DNA_C05 (21% misses).
+   - Cores: every process of a run is confined to the first n cores (`taskset`), with n annotator
+     threads or forks and n bcftools threads. n is 1-16 for fastVEP and vep-rs, 4-16 for VEP
+     (1-2 cores exceed the 12 h job limit) and 2-16 for SnpEff.
+   - Memory: Slurm cgroup limits of 4, 8 and 16 GB at 16 cores; not for SnpEff, which needs about
+     28 GB.
+   - Repeats: KPGP-00128 ran twice at every core count; the two runs agree within 3%.
 
-`prepare_assay_data.py all --workers 4` runs the same resumable sequence.
-All final files remain ordinary sorted, BGZF-compressed, tabix-indexed,
-single-sample `.vcf.gz` files; no BCF dataset is created.
+### Output checks (`analyze.py` stops if one fails)
 
-The primary `wes_twist_core` cohort uses a transparent ±125-bp capture
-footprint: 73,266–95,429 records per sample (median 77,056; mean 80,211). The
-unpadded 33-Mb files are retained as `wes_twist_core_targets`, a mechanistic
-target-only control rather than a claim about typical raw WES output.
+- **fastVEP and vep-rs:** every cached output has the same digest as the direct one, with INFO tags
+  sorted.
+- **Ensembl VEP:** identical except `HGNC_ID` in a few hundred records per genome. This is a known
+  VEP bug ([ensembl-vep#1959](https://github.com/Ensembl/ensembl-vep/issues/1959)): the field depends
+  on which variants share a fork, so VEP's own direct output also changes with the number of forks.
+  `campaign/vep116_compare.py` compares record by record.
+- **SnpEff:** identical up to the order of INFO tags (`campaign/snpeff_compare.py`).
+- **Across clusters and core counts:** the direct output of a genome is the same everywhere. For VEP
+  this holds among runs with the same number of forks.
 
-## Tests
+## Results
 
-```bash
-.venv/bin/python -m pytest tests/test_benchmark_prepare.py -q
-.venv/bin/python -m pytest tests/test_benchmark_assay_prepare.py -q
-.venv/bin/python -m pytest -q
-VCFCACHE_BENCHMARK_NETWORK=1 \
-  .venv/bin/python -m pytest tests/test_benchmark_prepare.py -m benchmark_network -q
-```
+Full tables are in `results/*.md`. Speedup is D / C, the median over the 40 genomes, full scenario:
 
-## Paired publication pilot
+| Annotator | Direct (median) | AF ≥ 1% cache | cohort cache | rerun |
+|---|---|---|---|---|
+| fastVEP 0.5.0, misses at 65 kb | 692 s | 1.95x | 1.80x | 11.1x |
+| fastVEP 0.5.0, misses at 1 kb | 692 s | 3.55x | 3.64x | – |
+| vep-rs 0.5.0 | 2,818 s | 6.85x | 8.58x | 56x |
+| Ensembl VEP 116.3 | 14,558 s | 12.2x (97% of ideal) | 15.8x | 243x |
+| SnpEff 5.4c | 5,984 s | 8.00x | 9.27x | 54x |
 
-The runner uses the local gnomAD GRCh38 cache selected by AF≥0.01 in at least
-one `joint.freq` stratum and its immutable VEP 115.2 `--everything` recipe.
-Cached and uncached commands are identical except for VCFcache's `--uncached`
-switch.
+- **Campaign** (`campaign_full_table.md`, `campaign_full_figure.png`):
+  - The slower an annotator is per variant, the closer the speedup comes to the ideal D / (R + m·D),
+    where every miss costs what it costs in the direct run.
+  - The genomes with the most misses (African, up to 21%) gain least.
+- **Scenarios** (`scenarios_table.md`, `scenarios_figure.png`; per genome:
+  `campaign_{vanilla,light,full}_table.md`): the same 40 genomes with 0, 5 and 11 sources (SnpEff 0, 3,
+  8). Medians over the genomes, vanilla / light / full:
 
-```bash
-.venv/bin/python benchmarks/run_pilot.py preflight
-.venv/bin/python benchmarks/run_pilot.py all
-```
+  | Annotator | Direct, min | AF ≥ 1% cache | Rerun |
+  |---|---|---|---|
+  | fastVEP, misses at 65 kb | 1.9 / 9.6 / 11.5 | 2.00x / 1.92x / 1.95x | 2.3x / 9.7x / 11.1x |
+  | fastVEP, misses at 1 kb | – / 9.6 / 11.5 | – / 3.87x / 3.55x | – |
+  | vep-rs | 1.6 / 41.7 / 47.0 | 2.06x / 6.46x / 6.85x | 3.0x / 63x / 56x |
+  | Ensembl VEP | 137 / 193 / 243 | 12.4x / 11.8x / 12.2x | 218x / 222x / 243x |
+  | SnpEff | 95 / 100 / 100 | 8.53x / 8.51x / 8.00x | 61x / 56x / 54x |
 
-Each run records the exact command, Git commit, environment, wall/CPU time,
-maximum RSS, filesystem counters, VCFcache variant counts, and cache hit rate.
-The final comparison streams both BCFs and requires identical variant keys,
-input AF/AC/AN and GT values, and equivalent CSQ sets. It canonicalizes only
-split-allele order within a locus and CSQ item order. Differences confined to
-the VEP `HGNC_ID` CSQ field are counted and reported but do not fail the
-comparison because VEP 115.2 assigns that field non-deterministically according
-to buffering and batch composition (Ensembl VEP issue
-[#1959](https://github.com/Ensembl/ensembl-vep/issues/1959)). Any difference in
-another CSQ field still fails the comparison.
+  - Ensembl VEP and SnpEff spend most of their time on their own work (consequences, HGVS), so
+    vcfcache gives them the same speedup with or without sources.
+  - fastVEP and vep-rs annotate a bare genome in under 2 minutes; there vcfcache's own step (30-60 s
+    per genome) bounds the speedup to 2-3x. Their sources are what makes them slow, and vcfcache saves
+    most of that time: vep-rs 40 of 47 minutes per genome in the full scenario.
+- **Exomes and panels** (`assays_table.md`, `assays_figure.png`; per genome:
+  `assay_{wes,panel}_table.md`): each genome cut to the Twist core exome (74-109 k variants) and to
+  the ACMG SF v3.3 CDS (205-345 variants), full scenario. Medians over the genomes, panel / exome /
+  genome:
 
-The single-sample pilot is feasibility evidence only. Before manuscript
-submission, replace all square-bracketed fields in
-`MATERIALS_AND_METHODS.md` from the full Slurm archive and complete the
-submission-time gate in `SOURCE_PROVENANCE.md`.
+  | Annotator | Direct | AF ≥ 1% cache | Cohort cache | Rerun |
+  |---|---|---|---|---|
+  | fastVEP, misses at 65 kb | 7 s / 4 min / 12 min | 1.07x / 2.62x / 1.95x | 1.08x / 2.86x / 1.80x | 1.2x / 18x / 11x |
+  | fastVEP, misses at 1 kb | 7 s / 4 min / 12 min | 0.43x / 3.86x / 3.55x | 0.43x / 4.22x / 3.64x | – |
+  | vep-rs | 14 s / 3 min / 47 min | 1.11x / 4.31x / 6.85x | 1.15x / 4.82x / 8.58x | 1.7x / 9.9x / 56x |
+  | Ensembl VEP | 48 s / 9 min / 243 min | 2.34x / 2.90x / 12.2x | 2.39x / 2.93x / 15.8x | 8.8x / 47x / 243x |
+  | SnpEff | 111 s / 6 min / 100 min | 1.22x / 1.92x / 8.00x | 1.21x / 2.09x / 9.27x | 1.3x / 4.0x / 54x |
 
-## Bundled-cache strategy gate
+  - Exome misses: median 6.4% against the AF ≥ 1% cache, up to 29% in African genomes.
+  - On exomes every annotator gains 2-4x, fastVEP most with 1 kb miss sources. Ensembl VEP reaches
+    only 25% of the ideal there: a cached run takes about 190 s, of which 12 s is vcfcache, for some
+    5,000 misses spread over the exome (cost per miss 4.9x a direct variant). On panels its start-up
+    (direct 48 s for 270 variants) is what vcfcache saves, 2.3x.
+  - Panels: the annotators' fixed start-up dominates (SnpEff loads its database for about 85 s on
+    every run), so the cache gains little: 1.1-1.2x for fastVEP, vep-rs and SnpEff. fastVEP's 1 kb
+    miss sources cost about 10 s of index loading and make panels slower (0.43x); panels and single
+    chromosomes need the 65 kb sources.
+  - All 2,240 cached exome and panel runs (560 exome, 1,680 panel) pass the output checks (fastVEP and vep-rs identical, VEP
+    only HGNC_ID, SnpEff only INFO tag order).
+- **Calibration** (`calibration_table.md`, `calibration_figure.png`):
+  - The newer AMD EPYC runs every annotator 1.8-2.6x faster.
+  - Ensembl VEP and SnpEff keep their speedups.
+  - fastVEP and vep-rs lose a quarter to a third: the EPYC speeds them up about 2.5x, vcfcache's own
+    step only about 1.8x.
+- **Scaling** (`scaling_table.md`, `scaling_figure.png`):
+  - vcfcache's own work scales almost linearly with cores: a rerun takes about 10x less time on 16
+    cores than on 1.
+  - Direct fastVEP and vep-rs gain only 2-3x from 1 to 16 cores, so their speedups grow with cores.
+    fastVEP's 1 kb arm goes from 1.6x to 2.6x, vep-rs's AF ≥ 1% cache from 3.5x to 5.2x.
+  - Ensembl VEP and SnpEff scale about as well as vcfcache, so their speedups stay flat.
+  - Memory limits of 8-16 GB cost no time. At 4 GB the direct fastVEP and vep-rs runs are killed,
+    while Ensembl VEP and every rerun still fit.
 
-Publication-facing public-cache comparisons accept only the two GRCh38 VEP
-115.2 `--everything` cache aliases shipped by VCFcache and published as
-annotated Zenodo bundles. The runner downloads and MD5-verifies them before use:
+## Reproducing
 
-```bash
-.venv/bin/python benchmarks/run_strategy_comparison.py fetch-bundled
-```
+### On ITCCprod (`/results` on the workers = `/mnt/data/slurm-results` on the head node)
 
-An unpublished local annotation or a blueprint-only Zenodo record fails only
-the **ready-made-cache** gate. Official GRCh38 blueprints are valid source
-artifacts for locally building alternative annotation scenarios and have their
-own checksum-frozen allow-list:
+The scripts are deployed in `/results/fastvep05/cost_model` and run as `appuser`. The deployment
+`/results/deployment/vcfcache-0.6.0` is vcfcache 0.6.0.
 
-```bash
-.venv/bin/python benchmarks/run_strategy_comparison.py fetch-blueprints
-```
+1. `cohort40_prep.sh`: the 40 genomes, the cohort cache input and the miss rates
+   (`/results/cohort40/prep`).
+2. `[STACK=light|vanilla] cohort40_submit.sh <deployment>`: annotates the cache parts, then submits
+   one measurement job per annotator and genome (`cohort40.sh <deployment> <annotator> measure
+   <sample>`). `ASSAYS="wes panel" cohort40_submit.sh <deployment>` submits the exomes and panels
+   (full scenario; its cache parts must exist).
+3. `cohort40.sh` sources `vep116_stack.sh` and `snpeff_stack.sh` for the two annotators' command
+   lines and compares outputs with `vep116_compare.py` and `snpeff_compare.py`. Results go to
+   `/results/cohort40/<annotator>[_<scenario>]/wgs_<sample>/{runs,compare}.tsv`.
 
-Those derived outputs must be labelled locally built, with blueprint DOI,
-annotation/parameter hashes, cache identity, and build time reported.
-Cohort-derived caches are likewise reported separately as custom caches.
+### On ITCCdev
 
-## Slurm cohort
+1. `stage_dev.sh` (run on the ITCCprod head node) copies the inputs and scripts to ITCCdev.
+2. `dev_calib_submit.sh` first sets up every node with `dev_node_setup.sh`. It installs the same
+   annotator builds as on ITCCprod and checks them against ITCCprod's checksums; for fastVEP's
+   transcript cache it uses ITCCprod's file. Then it submits the calibration jobs.
+3. `[REP=n] [CORESET=..] [MEMS=..] scale_submit.sh <deployment> [sample] [annotators]` submits the
+   scaling jobs. Results go to `/results/scale/<annotator>/c<cores>[_m<GB>][_r<repeat>]/wgs_<sample>`.
 
-Prepare and submit one campaign from the controller. This creates a one-pair
-HG02079 validation smoke job followed by one paired measurement for each of 50
-samples. Condition order is balanced across samples. A legacy diagnostic
-warm-up manifest is frozen for compatibility, but is not submitted by the
-default chain; samples, not technical reruns, are the independent units.
+### Inputs built before the campaign
 
-```bash
-.venv/bin/python benchmarks/run_cohort.py prepare \
-  --campaign-id primary-wgs-<commit>
-.venv/bin/python benchmarks/run_cohort.py submit-chain \
-  --campaign-id primary-wgs-<commit> --concurrency 6
-.venv/bin/python benchmarks/run_cohort.py status \
-  --campaign-id primary-wgs-<commit>
-.venv/bin/python benchmarks/run_cohort.py collect \
-  --campaign-id primary-wgs-<commit>
-.venv/bin/python benchmarks/collect_paired_benchmark.py \
-  --campaign-root /mnt/data/slurm-results/campaigns/primary-wgs-<commit>
-```
+The sources, template caches and the cache parts that the full scenario reuses were built earlier.
+Their builders are in the git history (`git show cac6639bc:<path>`):
 
-Each task runs cached and uncached modes in separate Slurm steps on worker-local
-storage, requires semantic equivalence, and atomically archives the full pair
-below `/results/campaigns/<campaign-id>/`. Manifests live on the same shared
-export. The controller sees it at `/mnt/data/slurm-results`; workers mount it as
-`/results`. Failed attempts are retained separately and can be resubmitted with
-the `submit` subcommand and a sparse `--task-ids` array specification.
+| Input (cluster path) | Builder at `cac6639bc` |
+|---|---|
+| fastVEP sources at 65 kb and 1 kb (`/results/fastvep05/mission{,10}`) | `benchmarks/gather_engine/cost_model/wgs_mission_stack.sh` (1 kb with `NB=10`); mock tracks: `build_tracks1.sh` |
+| Downloads behind them (`/results/fastvep05/acmg/sources`) | `benchmarks/gather_engine/acmg_probe/download.sh` |
+| vep-rs tables (`/results/veprs05/mission`) | `benchmarks/gather_engine/cost_model/veprs_mission_stack.sh`, `veprs_mission_join.sh` |
+| Ensembl VEP custom VCFs (`/results/vep116/mission/custom`) | `benchmarks/gather_engine/cost_model/vep116_custom.sh` |
+| SnpSift sources (`/results/snpeff/mission/src`) | `benchmarks/gather_engine/cost_model/snpeff_sources_rebuild.sh`, `snpeff_dbsnp_split.sh` |
+| VEP and SnpEff cache parts `bp`, `new` (`/results/{vep116,snpeff}/mission/parts`) | `benchmarks/gather_engine/cost_model/wgs_mission_vep116.sh`, `wgs_mission_snpeff.sh` (part mode) |
+| Template caches (`/results/fastvep05/caches`, `/results/veprs05/caches`) | `benchmarks/gather_engine/prep/build_fastvep_cache.sh`; vep-rs: `/results/veprs05/build_cache.sh` on the cluster |
+| Annotator installs | `benchmarks/gather_engine/prep/{dl,install}_{fastvep,vep}.sh` |
+| Exome and panel regions (`/results/fastvep05/cost_model/regions`; md5 `f75e8443…` exome, `766f0534…` panel) | `benchmarks/prepare_assay_data.py` (Twist core exome targets hg38; ACMG SF v3.3 genes on Ensembl 115 MANE Select CDS) |
 
-## Independent external-WGS cohort
-
-The source-overlap upper-bound campaign is complemented by held-out public
-genomes from KPGP, SGDP, and Harvard PGP. Source discovery, assembly-specific
-header validation, deterministic allocation, normalization, QC, and provenance
-are resumable:
-
-```bash
-.venv/bin/python benchmarks/prepare_external_wgs.py preflight
-.venv/bin/python benchmarks/prepare_external_wgs.py catalog
-.venv/bin/python benchmarks/prepare_external_wgs.py probe-pgp
-.venv/bin/python benchmarks/prepare_external_wgs.py select
-.venv/bin/python benchmarks/prepare_external_wgs.py download
-.venv/bin/python benchmarks/prepare_external_wgs.py prepare
-.venv/bin/python benchmarks/prepare_external_wgs.py qc
-.venv/bin/python benchmarks/prepare_external_wgs.py screen-relatedness
-for cohort in kpgp sgdp pgp; do
-  .venv/bin/python benchmarks/prepare_external_wgs.py build-cache --cohort "$cohort"
-done
-```
-
-If KING reports exactly one related pair, the deterministic recovery command
-preserves the evaluation set when possible, substitutes the next eligible
-sample from the same allocation stratum, archives the rejected screening work,
-and records the decision in `manifests/relatedness_replacements.json`:
-
-```bash
-.venv/bin/python benchmarks/prepare_external_wgs.py replace-related
-.venv/bin/python benchmarks/prepare_external_wgs.py download
-.venv/bin/python benchmarks/prepare_external_wgs.py prepare
-.venv/bin/python benchmarks/prepare_external_wgs.py qc
-.venv/bin/python benchmarks/prepare_external_wgs.py screen-relatedness
-```
-
-A realistic relationship may instead be retained within the evaluation cohort.
-`retain-related-evaluation` reverses the latest replacement and deterministically
-promotes an unrelated evaluation genome to training, ensuring that a relative
-never crosses the cohort-cache training/evaluation boundary.
-
-KPGP and SGDP use open DDBJ/NIG GRCh38 autosomal gVCFs. PGP uses its larger
-native GRCh37/hg19 single-sample subset; numeric contigs are renamed to UCSC
-form before normalization, without coordinate liftover. Phenotype metadata is
-never collected. The frozen design uses three cache-building genomes disjoint
-from 20 KPGP, 20 SGDP, and 12 PGP evaluation genomes. PLINK2 KING screening is
-performed separately per assembly. Relationships may be retained and reported
-within the evaluation cohort, but kinship greater than 0.0884 across the
-cache-training/evaluation boundary fails the design before any benchmark
-campaign can be prepared.
-
-Each external task runs one common uncached baseline plus the two verified,
-assembly-matched bundled Zenodo caches (any-stratum AF >=10% and AF >=1%) and
-the corresponding three-genome cohort cache. GRCh37 samples never use GRCh38
-caches or vice versa. Condition order is balanced, every cached output is
-semantically compared with the common baseline, and only the documented VEP
-HGNC_ID discrepancy is ignored.
-
-```bash
-.venv/bin/python benchmarks/run_external_cohort.py prepare \
-  --campaign-id external-wgs-<commit>
-.venv/bin/python benchmarks/run_external_cohort.py submit-chain \
-  --campaign-id external-wgs-<commit> --concurrency 6
-.venv/bin/python benchmarks/run_external_cohort.py status \
-  --campaign-id external-wgs-<commit>
-.venv/bin/python benchmarks/run_external_cohort.py collect \
-  --campaign-id external-wgs-<commit>
-```
-
-The ggplot2 figure workflow evaluates
-`T_eff = T_cached + T_build/S` across cohort sizes 1 through 1000 and retains
-the exact source grid beside the rendered output.
-
-Campaigns prepared before the single-pass design amendment may already contain
-a complete, validated first pass under the historical `warmup` phase. Collect
-that phase directly instead of rerunning it:
-
-```bash
-.venv/bin/python benchmarks/run_external_cohort.py collect \
-  --campaign-id external-wgs-<commit> --phase warmup
-```
-
-## Controlled pipeline-cost and hit-rate experiment
-
-The publication pipeline-cost spectrum uses one held-out real WGS,
-KPGP-00319 (4,795,706 variants), whose bundled Zenodo gnomAD AF >= 10% cache
-hit rate was previously measured as 80.23%. The completed matched campaigns
-provide the fastVEP and zero-delay VEP anchors on that exact genome and cache
-strategy. Six additional VEP `--everything` recipes add 0.5, 1, 2, 4, 7, or
-10 ms per transcript consequence through the no-output `SyntheticDelay`
-plugin. The six paired loads run concurrently on six exclusive Slurm nodes.
-Each has one cached and one uncached timed cell, in alternating order, with no
-technical repeats. The plugin runs only on variants submitted to VEP and cannot
-alter the annotation schema.
-
-The earlier capture-WES self-cache preparation remains an engineering mechanism
-control but is not used in the final pipeline-spectrum figure.
-
-Prepare the self-caches on the data-preparation VM, stage the resulting
-`controlled_runtime` tree unchanged to every worker, then prepare and submit:
-
-```bash
-.venv/bin/python benchmarks/prepare_wgs_pipeline_spectrum.py
-.venv/bin/python benchmarks/run_wgs_pipeline_spectrum.py prepare \
-  --campaign-id wgs-pipeline-spectrum-<commit>
-.venv/bin/python benchmarks/run_wgs_pipeline_spectrum.py submit \
-  --campaign-id wgs-pipeline-spectrum-<commit>
-.venv/bin/python benchmarks/run_wgs_pipeline_spectrum.py collect \
-  --campaign-id wgs-pipeline-spectrum-<commit>
-```
-
-The analysis fixes the miss-cost slope to the prespecified runtime equation and
-fits only the nonnegative median lookup/preprocessing overhead. The final
-controlled metrics and fitted values feed the R/ggplot2 mechanism panel and the
-simple repository graphic so its overhead is empirical.
-
-After the primary and assay campaigns are complete, collect their paired
-metrics separately and combine them into the manuscript assay panel:
-
-```bash
-.venv/bin/python benchmarks/collect_paired_benchmark.py \
-  --campaign-root /mnt/data/slurm-results/campaigns/assay-singlepass-<commit>
-Rscript --vanilla benchmarks/figures/R/render_all.R \
-  /path/to/frozen/source-snapshot /path/to/figure-output
-```
+The gnomAD AF ≥ 1% blueprint is vcfcache's public Zenodo blueprint
+(`resources/zenodo/blueprints/metadata_bp_gnomad_v4.1_GRCh38_joint_af001.yaml`).

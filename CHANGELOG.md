@@ -5,9 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 0.6.1 (2026-12-11)
+
+The package code is the same as in 0.6.0; this release updates the documentation shown on PyPI.
+
+### Changed
+- README rewritten: a figure of annotation time per sample without and with vcfcache (Ensembl VEP
+  116.3, SnpEff 5.4c, vep-rs 0.5.0 and fastVEP 0.5.0 on gene panels, exomes and whole genomes;
+  medians of 40 genomes), then short install, quick-start and own-pipeline sections. The detailed
+  `annotation.yaml` walkthrough moved to the WIKI (section 8).
+- README and WIKI examples use the published VEP 116.3 cache. `vcfcache annotate -a` takes a local
+  cache directory: download a public cache first with `vcfcache cache-build --doi <DOI>` (the WIKI
+  wrongly said that `-a` also accepts a Zenodo alias).
 
 ### Added
+- `benchmarks/`: the vcfcache 0.6.0 benchmark (40 genomes, 4 annotators, three pipeline sizes,
+  panels and exomes, a second CPU generation, scaling with cores and memory), with `harvest.py`,
+  `analyze.py` and `readme_figure.py` to rebuild its tables and figures.
 - CI publishes the sdist and wheel to PyPI on `v*` tags (trusted publishing with `uv publish`, after lint and both test jobs pass; the tag must match the package version).
 
 ## 0.6.0 (2026-11-23)

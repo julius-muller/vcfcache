@@ -81,14 +81,13 @@ vcfcache --help
 The Docker image includes `bcftools`, so no host install is required.
 ```bash
 docker pull ghcr.io/julius-muller/vcfcache:latest
-docker run --rm -v $(pwd):/work ghcr.io/julius-muller/vcfcache:latest \
-  annotate \
-    -a cache-hg38-gnomad-4.1joint-AF0100-vep-115.2-basic \
-    --vcf /work/sample.bcf \
-    --output /work/sample_vc.bcf \
-    --stats-dir /work/out \
-    --force
+docker run --rm -v ~/.cache/vcfcache:/root/.cache/vcfcache ghcr.io/julius-muller/vcfcache:latest \
+  cache-build --doi 10.5281/zenodo.24494416
+docker run --rm -v ~/.cache/vcfcache:/root/.cache/vcfcache ghcr.io/julius-muller/vcfcache:latest \
+  annotate --requirements -a /root/.cache/vcfcache/caches/gnomad_v4.1_GRCh38_joint_af001/cache/vep116.3_e
 ```
+The annotator that handles the cache misses (here VEP 116.3) must be callable from inside the
+container; `annotation_tool_cmd` in `params.yaml` can point to a mounted installation or wrapper.
 
 If you don't know what caches exist yet, use:
 ```bash
@@ -324,15 +323,17 @@ vcfcache cache-build --doi <DOI> -o /data/vcfcache
 
 This section covers how to annotate a sample file once you have a cache.
 
-### Annotate via a public alias (auto-download on first use)
+### Annotate with a public cache
 
+Download it once by DOI; `-a` then takes its annotation directory:
 ```bash
+vcfcache cache-build --doi 10.5281/zenodo.24494416
 vcfcache annotate \
-  -a cache-hg38-gnomad-4.1joint-AF0100-vep-115.2-basic \
+  -a ~/.cache/vcfcache/caches/gnomad_v4.1_GRCh38_joint_af001/cache/vep116.3_e \
+  -y params.yaml \
   --vcf sample.bcf \
   --output sample_vc.bcf \
-  --stats-dir outdir \
-  --force
+  --stats-dir outdir
 ```
 
 ### Annotate via a local cache directory
@@ -448,6 +449,118 @@ genome_build: "GRCh38"
 Variables you can use:
 - `${INPUT_BCF}`, `${OUTPUT_BCF}`, `${AUXILIARY_DIR}`
 - `${params.*}` (values from your `params.yaml`)
+
+### From your existing command to `annotation.yaml`
+
+The annotation.yaml defines your annotation pipeline **at cache-build time**. It is **immutable**: once baked into a cache, it cannot be changed without rebuilding.
+
+#### Start with your existing command
+
+Begin with the exact command you already run:
+
+```bash
+vep --offline --cache --vcf \
+  --dir_cache /data/vep/cache \
+  --plugin ExACpLI,/data/plugins/ExACpLI.tsv.gz \
+  --assembly GRCh38 \
+  -i my.vcf.gz -o my_annotated.vcf.gz
+```
+
+#### Adapt for VCFcache
+
+Inside annotation.yaml, `${INPUT_BCF}` is always BCF (regardless of what format you provide at runtime). Since most annotation tools (like VEP) require VCF input, you need to convert it:
+
+**Step 1**: Wrap for BCF↔VCF conversion:
+
+```bash
+# ▼ Convert BCF input to VCF for your tool
+${params.bcftools_cmd} view -Ov ${INPUT_BCF} | \
+  # ▼ Your existing VEP command (change files to stdin/stdout)
+  ${params.annotation_tool_cmd} --offline --cache --vcf \  # ◄ Tool command (vep, docker run, etc.)
+    --dir_cache /data/vep/cache \                          # ◄ Environment-specific path
+    --plugin ExACpLI,/data/plugins/ExACpLI/ExACpLI.tsv.gz \ # ◄ Environment-specific path
+    --assembly GRCh38 \
+    -i stdin -o stdout | \                                 # ◄ Changed from -i/-o files
+  # ▼ Convert VCF output back to BCF
+  ${params.bcftools_cmd} view -Ob -o ${OUTPUT_BCF}
+```
+
+**What to change:**
+- Replace `bcftools` → `${params.bcftools_cmd}`
+- Replace `vep` → `${params.annotation_tool_cmd}` (allows docker, custom paths, etc.)
+- Add `${params.bcftools_cmd} view -Ov ${INPUT_BCF} |` at the start (BCF → VCF)
+- Add `| ${params.bcftools_cmd} view -Ob -o ${OUTPUT_BCF}` at the end (VCF → BCF)
+- Change your tool's I/O from files to stdin/stdout
+- Note which paths are environment-specific (marked with ◄)
+
+**Step 2**: Final annotation.yaml with all substitutions:
+
+```yaml
+# annotation.yaml
+annotation_cmd: |
+  ${params.bcftools_cmd} view -Ov ${INPUT_BCF} | \
+  ${params.annotation_tool_cmd} --offline --cache --vcf \
+    --dir_cache ${params.vep_cache} \
+    --plugin ExACpLI,${params.vep_plugins}/ExACpLI/ExACpLI.tsv.gz \
+    --assembly GRCh38 \
+    -i stdin -o stdout | \
+  ${params.bcftools_cmd} view -Ob -o ${OUTPUT_BCF}
+
+must_contain_info_tag: CSQ          # Required: VCFcache validates this tag exists
+required_tool_version: "115.2"      # Required: VCFcache checks tool version match
+genome_build: "GRCh38"              # Required: must match params.yaml
+```
+
+**Step 3**: Define environment-specific settings in params.yaml:
+
+```yaml
+# params.yaml
+# Required fields:
+genome_build: "GRCh38"              # Must match annotation.yaml
+annotation_tool_cmd: "vep"          # Command to invoke annotation tool
+bcftools_cmd: "bcftools"            # Command to invoke bcftools
+temp_dir: "/tmp"                    # Directory for temporary files
+threads: 8                          # Number of threads for bcftools
+
+# Optional fields:
+tool_version_command: "vep | awk '/ensembl-vep/ {print $NF}'"  # Command to check tool version (optional but recommended)
+
+# Custom fields (for use in annotation.yaml):
+vep_cache: "/data/vep/cache"        # Machine-specific path
+vep_plugins: "/data/plugins"        # Machine-specific path
+```
+
+**About `tool_version_command`**: If provided, VCFcache runs this command and compares the output against `required_tool_version` in annotation.yaml. This validates that you have the correct tool version installed before annotating.
+
+#### Key rules
+
+**Required fields in annotation.yaml**:
+- `annotation_cmd`: Shell command to annotate variants
+- `must_contain_info_tag`: INFO tag to validate (e.g., `CSQ` for VEP)
+- `required_tool_version`: Tool version string (e.g., `"115.2"`)
+- `genome_build`: Reference build (e.g., `GRCh38`) — **must match params.yaml**
+
+**Required fields in params.yaml**:
+- `annotation_tool_cmd`: Command to invoke annotation tool
+- `bcftools_cmd`: Command to invoke bcftools
+- `temp_dir`: Directory for temporary files
+- `threads`: Number of threads for bcftools operations
+- `genome_build`: Reference build (e.g., `GRCh38`) — **must match annotation.yaml**
+
+**VCFcache-provided variables** (always use these):
+- `${INPUT_BCF}`: Path to input BCF that VCFcache provides (the variants to annotate)
+- `${OUTPUT_BCF}`: Path where annotated BCF should be written
+- `${AUXILIARY_DIR}`: Directory for side outputs (HTML reports, logs, stats files, etc.)
+
+**Environment-specific substitution** (when to use `${params.*}`):
+- **Only needed if** you will use the cache on different machines with different paths
+- **If substituting, substitute these**: tool paths, data directories, plugin files, reference paths
+- **Don't substitute** annotation logic: flags like `--offline`, `--cache`, plugin names
+
+**Immutability**:
+- **At annotate time**, you can only override `params.yaml` (via `-y`)
+- The `annotation.yaml` is frozen in the cache
+- To change annotation logic, you must rebuild the cache
 
 ### Capturing non-BCF outputs (`${AUXILIARY_DIR}` is required)
 
@@ -588,27 +701,30 @@ Therefore: **the more complex (and slow) the annotation pipeline, the more advan
 
 ### Measured whole-genome speed-ups
 
-Three KPGP genomes (4.6-4.8 M variants), 3 repeats each, 8 cores, the same
-eleven annotation sources (ClinVar, gnomAD exomes with ten populations, dbSNP,
-SpliceAI, REVEL, AlphaMissense, PhyloP, pLI, LoFtool, GWAS catalog and two custom
-tracks of about 100 M rows). Medians over samples, with the range across the
-three genomes; misses 8.2% (gnomAD AF ≥ 1%), 2.9% (cohort), 0% (rerun):
+40 whole genomes (20 KPGP, 20 SGDP; GRCh38; 4.5-6.2 M variants), vcfcache 0.6.0,
+one run per cache on an exclusive 16-core node (Intel Broadwell), annotators with
+8 threads or forks, eleven annotation sources (ClinVar, gnomAD exomes with ten
+populations, dbSNP, SpliceAI, REVEL, AlphaMissense, PhyloP, pLI, LoFtool, GWAS
+catalog and two custom tracks of about 95 M rows; SnpEff: the eight VCF sources
+through SnpSift). Median speed-up over the 40 genomes; misses median 7.6%
+(5.3-21%) with the gnomAD AF ≥ 1% cache, 5.1% with the cohort cache, 0% on rerun:
 
 | Annotator | Direct | gnomAD AF ≥ 1% cache | Cohort cache | Rerun |
 |---|---|---|---|---|
-| Ensembl VEP 116.3 | 13,211 s | 10.5x (10.4-10.7) | 24.5x (23.6-24.7) | 238x (236-241) |
-| vep-rs 0.5.0 | 2,937 s | 6.4x (6.3-6.6) | 11.8x (11.5-12.3) | 56x (52-58) |
-| fastVEP 0.5.0, misses at 1 kb | 681 s | 3.26x (3.26-3.29) | 4.23x (4.06-4.26) | 11.2x |
-| fastVEP 0.5.0, misses at 65 kb | 681 s | 2.03x (2.02-2.06) | 1.73x (1.72-1.74) | 11.2x |
+| Ensembl VEP 116.3 | 14,558 s | 12.2x | 15.8x | 243x |
+| SnpEff 5.4c | 5,984 s | 8.0x | 9.3x | 54x |
+| vep-rs 0.5.0 | 2,818 s | 6.9x | 8.6x | 56x |
+| fastVEP 0.5.0, misses at 1 kb | 692 s | 3.55x | 3.64x | 11.1x |
+| fastVEP 0.5.0, misses at 65 kb | 692 s | 1.95x | 1.80x | 11.1x |
 
 Outputs equal direct annotation record for record, except for the Ensembl VEP
-`HGNC_ID` issue described under [Known issues](#known-issues-with-annotation-tools).
-The slower the annotator per variant, the closer the speed-up comes to the ideal
-D / (R + m·D), where D is the direct time, R the rerun time and m the miss fraction:
-Ensembl VEP reaches 81-91% of it, vep-rs 50-64% and fastVEP 43-56% (with 1 kb
-sources for the misses). Scripts, per-run tables and the figure are in
-`benchmarks/gather_engine/cost_model/` (`results/cost_model_table.md`,
-`results/cost_model_figure.png`).
+`HGNC_ID` issue described under [Known issues](#known-issues-with-annotation-tools)
+and the order of INFO tags in SnpEff output. The slower the annotator per variant,
+the closer the speed-up comes to the ideal D / (R + m·D), where D is the direct
+time, R the rerun time and m the miss fraction: Ensembl VEP reaches 97% of it,
+vep-rs 64%, SnpEff 75% and fastVEP 58% (with 1 kb sources for the misses).
+Data, tables and figures, including a second CPU generation and scaling with
+cores and memory, are in [`benchmarks/`](benchmarks/README.md).
 
 ### Annotators that read sources in blocks (fastVEP)
 
@@ -714,7 +830,7 @@ This means that while VCFcache guarantees functional equivalence (same variants 
 
 **Reference**: This is a known VEP issue tracked at [ensembl-vep#1959](https://github.com/Ensembl/ensembl-vep/issues/1959).
 
-**Measured extent (VEP 116.3)**: on three whole genomes with eleven sources, 164-277 of 4.6-4.8 M records per genome (at most 0.006%) differed between cached and direct output, all in `HGNC_ID` only (for genes such as GYPA, GYPB, FGF7P3, GUSBP5, PRAMENP); every other field was identical. The script `benchmarks/gather_engine/cost_model/vep116_compare.py` performs this record-by-record check.
+**Measured extent (VEP 116.3)**: on three whole genomes with eleven sources, 164-277 of 4.6-4.8 M records per genome (at most 0.006%) differed between cached and direct output, all in `HGNC_ID` only (for genes such as GYPA, GYPB, FGF7P3, GUSBP5, PRAMENP); every other field was identical. The script `benchmarks/campaign/vep116_compare.py` performs this record-by-record check.
 
 **`CLIN_SIG` order (VEP 116.3 with `--everything`)**: when ClinVar holds several significance sets for one variant, VEP joins them with `;` (written `%3B`) in Perl hash order, which is random per process. Annotating `chr22:26666332 G>A` alone five times gave five different orders across its 47 transcripts (`risk_factor%3Brisk_factor&benign` or `risk_factor&benign%3Brisk_factor`). Cached and direct output can therefore differ in this order; the values are the same. `vep116_compare.py` reports such records as "list order only".
 
@@ -740,7 +856,7 @@ or rewrite this warning.
 complete `ANN` field during validation, and report any warning-only differences
 explicitly. The copy-ready upstream report and verified minimal reproducer are
 documented in
-[`benchmarks/docs/SNPEFF_PROCESSING_ORDER_BUG.md`](benchmarks/docs/SNPEFF_PROCESSING_ORDER_BUG.md).
+[`SNPEFF_PROCESSING_ORDER_BUG.md`](https://github.com/julius-muller/vcfcache/blob/cac6639bc/benchmarks/docs/SNPEFF_PROCESSING_ORDER_BUG.md) (in the git history).
 
 ---
 
@@ -793,7 +909,7 @@ Flags:
 
 Annotate a sample VCF/BCF using a cache.
 
-- `-a/--annotation_db`: cache annotation directory (local path) or cache alias (Zenodo).
+- `-a/--annotation_db`: cache annotation directory (`<cache_root>/cache/<name>`, local path).
 - `-i/--vcf`: input sample VCF/BCF.
 - `-o/--output`: output BCF file (use `-`/`stdout` to stream).
 - `--stats-dir`: optional directory for logs/workflow/auxiliary. If provided, stats are written under `<stats_dir>/<input_basename>_vcstats`; if omitted, they default to `<cwd>/<input_basename>_vcstats`.
@@ -806,7 +922,7 @@ Annotate a sample VCF/BCF using a cache.
 - `--parquet`: also convert output to Parquet for downstream querying.
 - `--requirements`: print cache requirements and the stored annotation command, then exit.
 - `--list`: list annotation caches under `-a` (when `-a` points to a directory of caches).
-- `--debug`: keep intermediate files and use sandbox for alias resolution/downloads.
+- `--debug`: keep intermediate files (work directory).
 - `-v/--verbose`: increase logging (`-v` INFO, `-vv` DEBUG).
 
 Light statistics are sufficient for timings, hit rates, input/output/tool
