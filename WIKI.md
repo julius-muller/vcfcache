@@ -81,14 +81,13 @@ vcfcache --help
 The Docker image includes `bcftools`, so no host install is required.
 ```bash
 docker pull ghcr.io/julius-muller/vcfcache:latest
-docker run --rm -v $(pwd):/work ghcr.io/julius-muller/vcfcache:latest \
-  annotate \
-    -a cache-hg38-gnomad-4.1joint-AF0100-vep-115.2-basic \
-    --vcf /work/sample.bcf \
-    --output /work/sample_vc.bcf \
-    --stats-dir /work/out \
-    --force
+docker run --rm -v ~/.cache/vcfcache:/root/.cache/vcfcache ghcr.io/julius-muller/vcfcache:latest \
+  cache-build --doi 10.5281/zenodo.24494416
+docker run --rm -v ~/.cache/vcfcache:/root/.cache/vcfcache ghcr.io/julius-muller/vcfcache:latest \
+  annotate --requirements -a /root/.cache/vcfcache/caches/gnomad_v4.1_GRCh38_joint_af001/cache/vep116.3_e
 ```
+The annotator that handles the cache misses (here VEP 116.3) must be callable from inside the
+container; `annotation_tool_cmd` in `params.yaml` can point to a mounted installation or wrapper.
 
 If you don't know what caches exist yet, use:
 ```bash
@@ -324,15 +323,17 @@ vcfcache cache-build --doi <DOI> -o /data/vcfcache
 
 This section covers how to annotate a sample file once you have a cache.
 
-### Annotate via a public alias (auto-download on first use)
+### Annotate with a public cache
 
+Download it once by DOI; `-a` then takes its annotation directory:
 ```bash
+vcfcache cache-build --doi 10.5281/zenodo.24494416
 vcfcache annotate \
-  -a cache-hg38-gnomad-4.1joint-AF0100-vep-115.2-basic \
+  -a ~/.cache/vcfcache/caches/gnomad_v4.1_GRCh38_joint_af001/cache/vep116.3_e \
+  -y params.yaml \
   --vcf sample.bcf \
   --output sample_vc.bcf \
-  --stats-dir outdir \
-  --force
+  --stats-dir outdir
 ```
 
 ### Annotate via a local cache directory
@@ -448,6 +449,118 @@ genome_build: "GRCh38"
 Variables you can use:
 - `${INPUT_BCF}`, `${OUTPUT_BCF}`, `${AUXILIARY_DIR}`
 - `${params.*}` (values from your `params.yaml`)
+
+### From your existing command to `annotation.yaml`
+
+The annotation.yaml defines your annotation pipeline **at cache-build time**. It is **immutable**: once baked into a cache, it cannot be changed without rebuilding.
+
+#### Start with your existing command
+
+Begin with the exact command you already run:
+
+```bash
+vep --offline --cache --vcf \
+  --dir_cache /data/vep/cache \
+  --plugin ExACpLI,/data/plugins/ExACpLI.tsv.gz \
+  --assembly GRCh38 \
+  -i my.vcf.gz -o my_annotated.vcf.gz
+```
+
+#### Adapt for VCFcache
+
+Inside annotation.yaml, `${INPUT_BCF}` is always BCF (regardless of what format you provide at runtime). Since most annotation tools (like VEP) require VCF input, you need to convert it:
+
+**Step 1**: Wrap for BCF↔VCF conversion:
+
+```bash
+# ▼ Convert BCF input to VCF for your tool
+${params.bcftools_cmd} view -Ov ${INPUT_BCF} | \
+  # ▼ Your existing VEP command (change files to stdin/stdout)
+  ${params.annotation_tool_cmd} --offline --cache --vcf \  # ◄ Tool command (vep, docker run, etc.)
+    --dir_cache /data/vep/cache \                          # ◄ Environment-specific path
+    --plugin ExACpLI,/data/plugins/ExACpLI/ExACpLI.tsv.gz \ # ◄ Environment-specific path
+    --assembly GRCh38 \
+    -i stdin -o stdout | \                                 # ◄ Changed from -i/-o files
+  # ▼ Convert VCF output back to BCF
+  ${params.bcftools_cmd} view -Ob -o ${OUTPUT_BCF}
+```
+
+**What to change:**
+- Replace `bcftools` → `${params.bcftools_cmd}`
+- Replace `vep` → `${params.annotation_tool_cmd}` (allows docker, custom paths, etc.)
+- Add `${params.bcftools_cmd} view -Ov ${INPUT_BCF} |` at the start (BCF → VCF)
+- Add `| ${params.bcftools_cmd} view -Ob -o ${OUTPUT_BCF}` at the end (VCF → BCF)
+- Change your tool's I/O from files to stdin/stdout
+- Note which paths are environment-specific (marked with ◄)
+
+**Step 2**: Final annotation.yaml with all substitutions:
+
+```yaml
+# annotation.yaml
+annotation_cmd: |
+  ${params.bcftools_cmd} view -Ov ${INPUT_BCF} | \
+  ${params.annotation_tool_cmd} --offline --cache --vcf \
+    --dir_cache ${params.vep_cache} \
+    --plugin ExACpLI,${params.vep_plugins}/ExACpLI/ExACpLI.tsv.gz \
+    --assembly GRCh38 \
+    -i stdin -o stdout | \
+  ${params.bcftools_cmd} view -Ob -o ${OUTPUT_BCF}
+
+must_contain_info_tag: CSQ          # Required: VCFcache validates this tag exists
+required_tool_version: "115.2"      # Required: VCFcache checks tool version match
+genome_build: "GRCh38"              # Required: must match params.yaml
+```
+
+**Step 3**: Define environment-specific settings in params.yaml:
+
+```yaml
+# params.yaml
+# Required fields:
+genome_build: "GRCh38"              # Must match annotation.yaml
+annotation_tool_cmd: "vep"          # Command to invoke annotation tool
+bcftools_cmd: "bcftools"            # Command to invoke bcftools
+temp_dir: "/tmp"                    # Directory for temporary files
+threads: 8                          # Number of threads for bcftools
+
+# Optional fields:
+tool_version_command: "vep | awk '/ensembl-vep/ {print $NF}'"  # Command to check tool version (optional but recommended)
+
+# Custom fields (for use in annotation.yaml):
+vep_cache: "/data/vep/cache"        # Machine-specific path
+vep_plugins: "/data/plugins"        # Machine-specific path
+```
+
+**About `tool_version_command`**: If provided, VCFcache runs this command and compares the output against `required_tool_version` in annotation.yaml. This validates that you have the correct tool version installed before annotating.
+
+#### Key rules
+
+**Required fields in annotation.yaml**:
+- `annotation_cmd`: Shell command to annotate variants
+- `must_contain_info_tag`: INFO tag to validate (e.g., `CSQ` for VEP)
+- `required_tool_version`: Tool version string (e.g., `"115.2"`)
+- `genome_build`: Reference build (e.g., `GRCh38`) — **must match params.yaml**
+
+**Required fields in params.yaml**:
+- `annotation_tool_cmd`: Command to invoke annotation tool
+- `bcftools_cmd`: Command to invoke bcftools
+- `temp_dir`: Directory for temporary files
+- `threads`: Number of threads for bcftools operations
+- `genome_build`: Reference build (e.g., `GRCh38`) — **must match annotation.yaml**
+
+**VCFcache-provided variables** (always use these):
+- `${INPUT_BCF}`: Path to input BCF that VCFcache provides (the variants to annotate)
+- `${OUTPUT_BCF}`: Path where annotated BCF should be written
+- `${AUXILIARY_DIR}`: Directory for side outputs (HTML reports, logs, stats files, etc.)
+
+**Environment-specific substitution** (when to use `${params.*}`):
+- **Only needed if** you will use the cache on different machines with different paths
+- **If substituting, substitute these**: tool paths, data directories, plugin files, reference paths
+- **Don't substitute** annotation logic: flags like `--offline`, `--cache`, plugin names
+
+**Immutability**:
+- **At annotate time**, you can only override `params.yaml` (via `-y`)
+- The `annotation.yaml` is frozen in the cache
+- To change annotation logic, you must rebuild the cache
 
 ### Capturing non-BCF outputs (`${AUXILIARY_DIR}` is required)
 
@@ -796,7 +909,7 @@ Flags:
 
 Annotate a sample VCF/BCF using a cache.
 
-- `-a/--annotation_db`: cache annotation directory (local path) or cache alias (Zenodo).
+- `-a/--annotation_db`: cache annotation directory (`<cache_root>/cache/<name>`, local path).
 - `-i/--vcf`: input sample VCF/BCF.
 - `-o/--output`: output BCF file (use `-`/`stdout` to stream).
 - `--stats-dir`: optional directory for logs/workflow/auxiliary. If provided, stats are written under `<stats_dir>/<input_basename>_vcstats`; if omitted, they default to `<cwd>/<input_basename>_vcstats`.
@@ -809,7 +922,7 @@ Annotate a sample VCF/BCF using a cache.
 - `--parquet`: also convert output to Parquet for downstream querying.
 - `--requirements`: print cache requirements and the stored annotation command, then exit.
 - `--list`: list annotation caches under `-a` (when `-a` points to a directory of caches).
-- `--debug`: keep intermediate files and use sandbox for alias resolution/downloads.
+- `--debug`: keep intermediate files (work directory).
 - `-v/--verbose`: increase logging (`-v` INFO, `-vv` DEBUG).
 
 Light statistics are sufficient for timings, hit rates, input/output/tool

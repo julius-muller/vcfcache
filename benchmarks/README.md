@@ -25,6 +25,7 @@ remain in the git history: the last commit that holds them is `cac6639bc`.
 | `results/` | Tables (`.md`, `.tsv`) and figures (`.png`, `.pdf`), all made by `analyze.py`. |
 | `harvest.py` | Fetches the per-genome result files from both clusters, read only over ssh, and writes `data/`. |
 | `analyze.py` | Checks `data/` and writes `results/`. It needs matplotlib for the figures (`--no-figure` skips them). |
+| `readme_figure.py` | Draws the main README figure (`docs/vcfcache_speedup{,_dark}.png`) from `results/assays_table.tsv`. |
 | `campaign/` | The scripts that ran the benchmark on the Slurm clusters (see [Reproducing](#reproducing)). |
 
 To refresh everything after new runs finish:
