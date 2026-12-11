@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `KNOWN_LIMITATIONS.md` (it described 0.5 behaviour) is replaced by the Limitations page; the
   Zenodo metadata templates link to the documentation site.
 - `.github/dependabot.yml`: monthly grouped updates for Python packages (`uv.lock`) and GitHub Actions.
+- The `docs` dependency group (Zensical, llmstxt-standalone) requires Python 3.12 or newer, so
+  `uv.lock` no longer keeps older soupsieve and pymdown-extensions versions for Python 3.11.0-3.11.4.
 - Issue templates for bug reports (including cached output that differs from the direct run) and
   feature requests or questions, with links to the documentation.
 - `.zenodo.json`: longer description with the documentation link, keywords for the supported

@@ -56,7 +56,10 @@ gnomad = [
 
 [dependency-groups]
 # Documentation site (docs/, mkdocs.yml): uv run --group docs zensical build --clean
-docs = ["zensical==0.1.6", "llmstxt-standalone==0.2.0"]
+docs = [
+    "zensical==0.1.6; python_version >= '3.12'",
+    "llmstxt-standalone==0.2.0; python_version >= '3.12'",
+]
 
 [project.scripts]
 vcfcache = "vcfcache.cli:main"
