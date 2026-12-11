@@ -20,6 +20,7 @@ The annotator has to be reachable from where vcfcache runs. Two common set-ups:
 
 - **vcfcache on the host, annotator in a container**: install vcfcache with pip and set
   `annotation_tool_cmd: "apptainer exec /images/vep_116.3.sif vep"` (or a `docker run ...` call).
+  Give `tool_version_command` the same prefix.
 - **Both in one image**: build your own image `FROM ghcr.io/julius-muller/vcfcache` with the
   annotator added.
 
