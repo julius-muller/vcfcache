@@ -20,6 +20,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   uses existing commands and options.
 - `KNOWN_LIMITATIONS.md` (it described 0.5 behaviour) is replaced by the Limitations page; the
   Zenodo metadata templates link to the documentation site.
+- `.github/dependabot.yml`: monthly grouped updates for Python packages (`uv.lock`) and GitHub Actions.
+- Issue templates for bug reports (including cached output that differs from the direct run) and
+  feature requests or questions, with links to the documentation.
+- `.zenodo.json`: longer description with the documentation link, keywords for the supported
+  annotators.
+- `uv.lock`: packages with security advisories updated (aiohttp, black, certifi, multidict,
+  oauthlib, pillow, pyasn1, pyjwt, tornado, urllib3). Installs from PyPI and the Docker image are
+  unaffected; they do not use the lock file.
+
+### Removed
+- Outdated helpers: `docker/docker-compose.yml` and `docker/run-vcfcache.sh` (pointed to a
+  Dockerfile that no longer exists), `scripts/release.sh` (deprecated), `scripts/upload_dummy_cache.sh`,
+  and the blueprint/annotated Docker image steps `scripts/local-build/03`–`05`. The gnomAD export
+  steps 01–02 stay.
+- `PROJECT_GOALS.md` (internal planning notes).
 
 ## 0.6.1 (2026-12-11)
 

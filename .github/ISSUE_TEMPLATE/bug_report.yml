@@ -1,0 +1,81 @@
+name: Bug report
+description: An error, a crash, or cached output that differs from the direct run
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Please do not paste patient or other private variant data here;
+        a few anonymised records or a public sample (e.g. GIAB) are enough.
+        [Troubleshooting](https://julius-muller.github.io/vcfcache/guides/troubleshooting/) covers
+        the most common problems.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What kind of problem?
+      options:
+        - Error or crash
+        - Cached output differs from the direct run
+        - Much slower than expected
+        - Installation or container
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Command
+      description: The full vcfcache command you ran.
+      render: shell
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: vcfcache version
+      description: Output of `vcfcache --version`.
+      placeholder: "0.6.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How is vcfcache installed?
+      options:
+        - pip / uv
+        - Docker image
+        - Apptainer / Singularity
+        - From source
+    validations:
+      required: true
+  - type: input
+    id: annotator
+    attributes:
+      label: Annotator and version
+      placeholder: "Ensembl VEP 116.3, SnpEff 5.4c, fastVEP 0.5.0, vep-rs 0.5.0, ..."
+  - type: input
+    id: cache
+    attributes:
+      label: Cache
+      description: Published cache (name or DOI) or your own; genome build.
+      placeholder: "gnomad_v4.1_GRCh38_joint_af001/cache/vep116.3_e (10.5281/zenodo.…)"
+  - type: input
+    id: bcftools
+    attributes:
+      label: bcftools version and operating system
+      placeholder: "bcftools 1.22, Ubuntu 24.04"
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: |
+        The error message, or the end of `workflow.log` in the stats directory
+        (`<stats-dir>/<input>_vcstats/`). For output differences, a few differing records from
+        the cached and the direct (`--uncached`) output.
+      render: text

@@ -1,6 +1,6 @@
 {
   "title": "vcfcache: cache-based VCF annotation accelerator",
-  "description": "VCFcache accelerates variant annotation by caching the output of a fixed annotation recipe and submitting only cache misses to the original annotator.",
+  "description": "vcfcache speeds up variant annotation by caching the output of a fixed annotation recipe for common variants and running the annotator only on the variants missing from the cache. The output matches a direct run of the annotator. Works with Ensembl VEP, SnpEff/SnpSift, fastVEP, vep-rs and any other command-line annotator. Documentation: https://julius-muller.github.io/vcfcache/",
   "upload_type": "software",
   "license": "GPL-3.0-only",
   "creators": [
@@ -12,14 +12,25 @@
   "keywords": [
     "variant annotation",
     "VCF",
+    "BCF",
     "caching",
-    "VEP",
+    "Ensembl VEP",
+    "SnpEff",
+    "fastVEP",
+    "vep-rs",
+    "gnomAD",
+    "whole-genome sequencing",
     "reproducible bioinformatics"
   ],
   "related_identifiers": [
     {
       "identifier": "https://github.com/julius-muller/vcfcache",
       "relation": "isSupplementTo",
+      "scheme": "url"
+    },
+    {
+      "identifier": "https://julius-muller.github.io/vcfcache/",
+      "relation": "isDocumentedBy",
       "scheme": "url"
     }
   ]

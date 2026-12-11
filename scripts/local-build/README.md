@@ -16,10 +16,14 @@ Options:
 - `--skip-push`: don’t push to GHCR (build locally only)
 - `--force`: rebuild even if the image already exists
 
-## Publishing versioned images
+## Versioned images
 
-For versioned tags (`ghcr.io/julius-muller/vcfcache:vX.Y.Z`), use `./scripts/release.sh X.Y.Z`, which will build/tag/push consistently with the Python package release.
+Versioned tags (`ghcr.io/julius-muller/vcfcache:X.Y.Z`) are built and pushed by CI
+(`.github/workflows/ci.yml`) when a `vX.Y.Z` tag is pushed.
 
-## Legacy scripts
+## gnomAD blueprint sources
 
-The remaining scripts in this folder were used for earlier “blueprint/annotated image” experiments and for generating population BCF subsets. They may still be useful for ad-hoc work, but they are not part of the current supported release pipeline.
+`01-generate-master-bcf.sh` exports gnomAD variants above a minimal allele frequency with
+`scripts/export_gnomad_hail.py` (needs the optional `gnomad` extra, i.e. hail), and
+`02-subset-af-thresholds.sh` cuts that file to the AF thresholds of the published blueprints.
+Turn a resulting BCF into a blueprint with `vcfcache blueprint-init -i <bcf> -o <dir>`.

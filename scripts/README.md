@@ -2,9 +2,9 @@
 
 This directory contains utility scripts for working with VCFcache.
 
-## release.sh / release notes
+## Documentation and release notes
 
-- `scripts/release.sh`: interactive maintainer checklist for building, testing, publishing to (Test)PyPI/PyPI, tagging Docker images, and creating GitHub Releases.
+- `scripts/gen_cli_reference.py`: writes `docs/reference/cli.md` from the command-line parser; run it after changing a command or option.
 - `scripts/release_notes_from_changelog.py`: extracts the release-specific section from `CHANGELOG.md` (used to create clean GitHub Release notes).
 
 ## export_gnomad_hail.py

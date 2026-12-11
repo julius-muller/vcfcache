@@ -1,5 +1,5 @@
 [![Docs](https://img.shields.io/badge/docs-julius--muller.github.io%2Fvcfcache-blue)](https://julius-muller.github.io/vcfcache/)
-[![DOI](https://zenodo.org/badge/947952659.svg)](https://zenodo.org/badge/latestdoi/947952659)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.17943997.svg)](https://doi.org/10.5281/zenodo.17943997)
 [![CI](https://github.com/julius-muller/vcfcache/actions/workflows/ci.yml/badge.svg)](https://github.com/julius-muller/vcfcache/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/vcfcache)](https://pypi.org/project/vcfcache/)
 [![License](https://img.shields.io/github/license/julius-muller/vcfcache)](https://github.com/julius-muller/vcfcache/blob/main/LICENSE)
