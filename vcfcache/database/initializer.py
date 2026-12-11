@@ -85,7 +85,6 @@ class DatabaseInitializer(VCFDatabase):
                 "temp_dir": "/tmp",
                 "threads": 1,  # Default to 1 thread
                 "genome_build": "UNKNOWN",
-                "optional_checks": {},
             }
             self.config_yaml.write_text(yaml.dump(minimal_params))
             params_path = self.config_yaml

@@ -14,5 +14,3 @@ fasta: "/data/fastvep/GRCh38/Homo_sapiens.GRCh38.dna.toplevel.fa"
 # (sa-build --chunk-bits 10). Output is identical; see README.md.
 # Genomes and exomes: for panels, single chromosomes and other small inputs use params.yaml.
 sa_dir: "/data/fastvep/sa/GRCh38_1kb"
-
-optional_checks: {}

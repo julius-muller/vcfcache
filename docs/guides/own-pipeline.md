@@ -36,7 +36,6 @@ bcftools_cmd: "bcftools"
 vep_cache: "/data/vep/cache"
 threads: 8
 temp_dir: "/tmp"
-optional_checks: {}
 ```
 
 Rules that keep the output identical to a direct run:

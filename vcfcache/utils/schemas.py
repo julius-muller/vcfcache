@@ -29,7 +29,8 @@ class ParamsYAMLSchema:
 
     Optional Fields:
         tool_version_command (str): Command to check annotation tool version
-        optional_checks (dict): Additional validation parameters
+        optional_checks (dict): Ignored. Accepted so that params files written for
+                                caches of vcfcache < 0.6.2 keep working.
         [any_custom_key]: Custom parameters for use in annotation.yaml templates
 
     Example:
@@ -43,7 +44,6 @@ class ParamsYAMLSchema:
 
         # Optional
         tool_version_command: "vep --version"
-        optional_checks: {}
 
         # Custom parameters
         vep_cache_dir: "/opt/vep/cache"
@@ -60,7 +60,8 @@ class ParamsYAMLSchema:
         "genome_build",
     }
 
-    # Optional fields (known/documented)
+    # Optional fields (known/documented). optional_checks is ignored and only
+    # accepted for params files written for caches of vcfcache < 0.6.2.
     OPTIONAL_FIELDS: Set[str] = {
         "tool_version_command",
         "optional_checks",
@@ -181,7 +182,6 @@ bcftools_cmd: "bcftools"
 temp_dir: "/tmp"
 genome_build: "GRCh38"
 tool_version_command: "vep | awk '/ensembl-vep/ {{print $NF}}'"
-optional_checks: {{}}
 vep_cache_dir: "/opt/vep/cache"
 """
 
@@ -199,8 +199,8 @@ class AnnotationYAMLSchema:
         required_tool_version (str): Version marker for the annotation tool
 
     Optional Fields:
-        optional_checks (dict): Additional validation parameters that must match
-                               between cache and runtime params.yaml
+        optional_checks (dict): Ignored. Accepted because the recipes of caches built
+                                by vcfcache < 0.6.2 contain it.
 
     Available Template Variables:
         ${INPUT_BCF}: Path to input BCF file
@@ -219,7 +219,6 @@ class AnnotationYAMLSchema:
         must_contain_info_tag: CSQ
         required_tool_version: "115.2"
         genome_build: "GRCh38"
-        optional_checks: {}
         ```
     """
 
@@ -231,7 +230,8 @@ class AnnotationYAMLSchema:
         "genome_build",
     }
 
-    # Optional fields
+    # Optional fields. optional_checks is ignored; it is accepted because the
+    # recipes of published caches built by vcfcache < 0.6.2 contain it.
     OPTIONAL_FIELDS: Set[str] = {
         "optional_checks",
     }
@@ -332,7 +332,6 @@ annotation_cmd: |
 must_contain_info_tag: CSQ
 required_tool_version: "115.2"
 genome_build: "GRCh38"
-optional_checks: {{}}
 """
 
 

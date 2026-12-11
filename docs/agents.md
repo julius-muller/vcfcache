@@ -24,7 +24,7 @@ vcfcache annotate -a "$CACHE" -y params.yaml -i in.bcf -o out.bcf --stats-dir st
 ```
 
 `params.yaml` keys for this cache: `genome_build`, `annotation_tool_cmd`, `bcftools_cmd`, `temp_dir`,
-`threads`, `optional_checks` and the recipe's `vep_cache`, `vep_forks`, `vep_buffer`.
+`threads` and the recipe's `vep_cache`, `vep_forks`, `vep_buffer`.
 
 ## Sequence B: own cache
 

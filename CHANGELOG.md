@@ -30,8 +30,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `uv.lock`: packages with security advisories updated (aiohttp, black, certifi, multidict,
   oauthlib, pillow, pyasn1, pyjwt, tornado, urllib3). Installs from PyPI and the Docker image are
   unaffected; they do not use the lock file.
+- `optional_checks` is no longer written to generated `params.yaml` files or shown in examples,
+  the demo and the bundled fastVEP recipe. It never had an effect; vcfcache still accepts it
+  (and ignores it), because the recipes of published caches contain it.
 
 ### Removed
+- Bundled recipes from the VEP 115.2 and Docker-image era: `hg38_vep115.2`, `hg38_vep115_complete`,
+  `docker-cache`, `docker-annotated` and `grch37_vep115.2_apptainer`. Every published cache contains
+  its own recipe; the package keeps `grch38_fastvep0.5`. The VEP files of `docker-annotated` moved to
+  `tests/config/` for the test scenario that uses them.
+- `resolve_zenodo_alias()` in `vcfcache.integrations.zenodo` (unused since `annotate -a` takes a
+  local cache directory), its tests and the skipped alias integration tests.
 - Outdated helpers: `docker/docker-compose.yml` and `docker/run-vcfcache.sh` (pointed to a
   Dockerfile that no longer exists), `scripts/release.sh` (deprecated), `scripts/upload_dummy_cache.sh`,
   and the blueprint/annotated Docker image steps `scripts/local-build/03`–`05`. The gnomAD export
