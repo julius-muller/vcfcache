@@ -144,6 +144,5 @@ done
 
 echo ""
 echo "Next steps:"
-echo "  1. Run 03-build-blueprint.sh to build blueprint Docker images"
-echo "  2. Run 04-build-annotated.sh to build annotated Docker images"
+echo "  1. Run vcfcache blueprint-init -i <subset.bcf> -o <dir> to build a blueprint"
 echo ""
