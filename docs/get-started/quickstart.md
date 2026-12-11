@@ -30,6 +30,7 @@ from a `params.yaml`:
 ```yaml
 genome_build: "GRCh38"
 annotation_tool_cmd: "vep"           # or e.g. "apptainer exec vep.sif vep"
+tool_version_command: "vep | awk '/ensembl-vep/ {print $NF}'"   # prints the VEP version
 bcftools_cmd: "bcftools"
 vep_cache: "/data/vep/cache"         # the directory holding homo_sapiens/116_GRCh38
 vep_forks: 8

@@ -59,6 +59,7 @@ vcfcache annotate -a $CACHE -y params.yaml -i sample.bcf -o sample_annotated.bcf
 ```yaml
 genome_build: "GRCh38"
 annotation_tool_cmd: "vep"           # or a docker/apptainer call
+tool_version_command: "vep | awk '/ensembl-vep/ {print $NF}'"   # prints the VEP version
 bcftools_cmd: "bcftools"
 vep_cache: "/data/vep/cache"
 vep_forks: 8
