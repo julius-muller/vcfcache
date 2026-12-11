@@ -1,0 +1,57 @@
+# For agents
+
+!!! abstract "In short"
+    Machine-readable entry points: [`llms.txt`](llms.txt) (index) and [`llms-full.txt`](llms-full.txt)
+    (all pages as Markdown). The sources are plain Markdown in
+    [`docs/`](https://github.com/julius-muller/vcfcache/tree/main/docs). Below: the command
+    sequences, the files to read, and how to check success.
+
+## Decide
+
+- The user has a sorted, indexed GRCh38 VCF/BCF with `chr` contigs and Ensembl VEP 116.3 → use the
+  public cache (sequence A).
+- The user has another annotator, version or set of options → build a cache (sequence B).
+- Nothing installed yet → `pip install vcfcache`, bcftools ≥ 1.20, then `vcfcache demo` (exit code 0
+  means the installation works).
+
+## Sequence A: public cache
+
+```bash
+vcfcache cache-build --doi 10.5281/zenodo.24494416
+CACHE="${VCFCACHE_DIR:-$HOME/.cache/vcfcache}/caches/gnomad_v4.1_GRCh38_joint_af001/cache/vep116.3_e"
+vcfcache annotate --requirements -a "$CACHE" -y params.yaml     # lists the params the recipe needs
+vcfcache annotate -a "$CACHE" -y params.yaml -i in.bcf -o out.bcf --stats-dir stats
+```
+
+`params.yaml` keys for this cache: `genome_build`, `annotation_tool_cmd`, `bcftools_cmd`, `temp_dir`,
+`threads`, `optional_checks` and the recipe's `vep_cache`, `vep_forks`, `vep_buffer`.
+
+## Sequence B: own cache
+
+```bash
+vcfcache blueprint-init -i sites.bcf -o root -y params.yaml        # or reuse a downloaded <root>
+vcfcache cache-build -d root -n mycache -a annotation.yaml -y params.yaml
+vcfcache annotate -a root/cache/mycache -y params.yaml -i in.bcf -o out.bcf
+```
+
+`annotation.yaml` needs `annotation_cmd` (reads `${INPUT_BCF}`, writes `${OUTPUT_BCF}`, keeps every
+record), `must_contain_info_tag`, `required_tool_version`, `genome_build`
+([reference](reference/configuration.md)).
+
+## Check success
+
+- Exit code 0; `out.bcf` and `out.bcf.csi` exist.
+- `stats/<input>_vcstats/.vcfcache_complete` exists.
+- `stats/<input>_vcstats/compare_stats.yaml` → `variant_counts.input_variants` equals
+  `variant_counts.total_output`.
+- To prove equality with direct annotation, run once with `--uncached` and compare
+  `bcftools view -H` of both files ([details](guides/verify-output.md)).
+
+## Facts that are easy to get wrong
+
+- `-a` takes a local cache folder `<root>/cache/<name>`, not a DOI or a Zenodo name; download first
+  with `cache-build --doi`.
+- `--requirements` also accepts the cache root; `annotate` itself does not.
+- Input must be sorted and indexed; contig names and genome build must match the cache.
+- Exit codes: 0 success, 1 error, 2 Zenodo error, 130 interrupted.
+- Small inputs (gene panels) gain little; this is expected, not a failure.

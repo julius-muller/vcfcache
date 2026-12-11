@@ -1,3 +1,4 @@
+[![Docs](https://img.shields.io/badge/docs-julius--muller.github.io%2Fvcfcache-blue)](https://julius-muller.github.io/vcfcache/)
 [![DOI](https://zenodo.org/badge/947952659.svg)](https://zenodo.org/badge/latestdoi/947952659)
 [![CI](https://github.com/julius-muller/vcfcache/actions/workflows/ci.yml/badge.svg)](https://github.com/julius-muller/vcfcache/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/vcfcache)](https://pypi.org/project/vcfcache/)
@@ -12,7 +13,7 @@ running the annotator on the whole file.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/julius-muller/vcfcache/main/docs/vcfcache_speedup_dark.png">
-  <img alt="Annotation time per sample without and with vcfcache, for Ensembl VEP, SnpEff, vep-rs and fastVEP on a gene panel, an exome and a whole genome. Whole genome: Ensembl VEP 4 h to 19 min (12x), SnpEff 1.7 h to 13 min (8x), vep-rs 47 to 6.8 min (6.8x), fastVEP 12 to 3.2 min (3.5x)." src="https://raw.githubusercontent.com/julius-muller/vcfcache/main/docs/vcfcache_speedup.png">
+  <img alt="Annotation time per sample without and with vcfcache, for Ensembl VEP, SnpEff, vep-rs and fastVEP on a gene panel, an exome and a whole genome. Whole genome: Ensembl VEP 4 h to 19 min (12x), SnpEff 1.7 h to 13 min (8x), vep-rs 47 to 6.8 min (6.9x), fastVEP 12 to 3.2 min (3.6x)." src="https://raw.githubusercontent.com/julius-muller/vcfcache/main/docs/vcfcache_speedup.png">
 </picture>
 
 - **Same output as direct annotation**: every record, in input order, with samples and genotypes.
@@ -28,9 +29,6 @@ running the annotator on the whole file.
 2. A **cache** is that blueprint, annotated once with your annotation command.
 3. **`vcfcache annotate`** takes the annotations of your sample's variants from the cache, runs your
    command on the variants that are not in it, and merges both.
-
-The gain grows with the input size and with what the annotator spends per variant: whole genomes
-gain most, exomes 2-4x, gene panels little.
 
 ## Install
 
@@ -61,6 +59,7 @@ vcfcache annotate -a $CACHE -y params.yaml -i sample.bcf -o sample_annotated.bcf
 ```yaml
 genome_build: "GRCh38"
 annotation_tool_cmd: "vep"           # or a docker/apptainer call
+tool_version_command: "vep | awk '/ensembl-vep/ {print $NF}'"   # prints the VEP version
 bcftools_cmd: "bcftools"
 vep_cache: "/data/vep/cache"
 vep_forks: 8
@@ -117,22 +116,30 @@ The recipe must keep every record it is given. A cache is valid only for the exa
 version it was built with. Adding a few genomes of your own cohort to the gnomAD sites catches more
 of your samples' variants than gnomAD alone.
 
+Recipes for SnpEff, fastVEP and vep-rs, and every option:
+[Use your own pipeline](https://julius-muller.github.io/vcfcache/guides/own-pipeline/).
+
 ## Good to know
 
-- Cached output is written with fast BGZF compression (level 1); use `--output-compression-level 6`
-  for smaller files.
-- fastVEP reads its sources in 65 kb blocks. For genomes and exomes, a second copy of the sources in
-  1 kb blocks for the misses raises the gain (genome 2.0x → 3.5x; recipe
-  `vcfcache/recipes/grch38_fastvep0.5`).
-- Ensembl VEP fills `HGNC_ID` for a few genes depending on the other variants in the run
-  ([ensembl-vep#1959](https://github.com/Ensembl/ensembl-vep/issues/1959)), so a few records per
-  genome can differ in that field between a cached and a direct run. This is a VEP issue, not a
-  cache error.
+- **Your annotations, unchanged.** vcfcache never edits an annotation: every value in the output was
+  written by your annotator, either in this run or when the cache was built. If an annotator does
+  not give the same answer for a variant every time, that shows up here as it would between two of
+  its own runs. Ensembl VEP, for example, fills `HGNC_ID` for a few genes depending on how it
+  buffers variants ([ensembl-vep#1959](https://github.com/Ensembl/ensembl-vep/issues/1959)).
+- **What decides the gain:** how many of your variants are in the cache and how long your annotator
+  takes per variant. With the gnomAD AF ≥ 1% cache, about 92% of a typical genome's variants are
+  hits; adding your own cohort raises that. Slow, rich pipelines gain most; small gene panels gain
+  little, because there the annotator's start-up dominates.
+- **One cache, one recipe.** A cache holds the output of one exact command and tool version.
+  `vcfcache annotate --requirements -a <cache>` shows that command and checks your installed version.
+- **Input:** VCF, VCF.gz or BCF, sorted and indexed (`bcftools index`).
+- **Output:** BCF with fast compression (level 1); `--output-compression-level 6` gives smaller files.
 
 ## Documentation
 
-- [WIKI](https://github.com/julius-muller/vcfcache/blob/main/WIKI.md): concepts, all commands and
-  options, recipes, Docker, sharing caches on Zenodo, troubleshooting.
+- **[Documentation site](https://julius-muller.github.io/vcfcache/)**: quick start, recipes for
+  VEP, SnpEff, fastVEP and vep-rs, all commands and options, containers and clusters, sharing caches,
+  troubleshooting. For AI agents: [llms.txt](https://julius-muller.github.io/vcfcache/llms.txt).
 - [Benchmarks](https://github.com/julius-muller/vcfcache/blob/main/benchmarks/README.md): data, tables
   and figures behind the figure above, and how to reproduce them.
 - [Changelog](https://github.com/julius-muller/vcfcache/blob/main/CHANGELOG.md) ·

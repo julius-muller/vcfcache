@@ -10,6 +10,7 @@ docs/vcfcache_speedup.png and docs/vcfcache_speedup_dark.png.
 """
 
 import csv
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 import matplotlib
@@ -87,8 +88,10 @@ def dur(s):
 
 
 def fold(x):
-    """Format a speed-up, e.g. 12x or 2.3x."""
-    return f"{x:.2g}x"
+    """Format a speed-up, e.g. 12x or 2.3x (half up, as in the tables: 6.85 -> 6.9x)."""
+    d = Decimal(str(x))
+    q = Decimal("1") if d >= 10 else Decimal("0.1")
+    return f"{d.quantize(q, rounding=ROUND_HALF_UP).normalize():f}x"
 
 
 def frame(mode, title, h=5.0):
