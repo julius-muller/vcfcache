@@ -13,7 +13,7 @@ import tempfile
 import shutil
 from pathlib import Path
 import hashlib
-from tests.conftest import get_bcftools_cmd
+from tests.conftest import VEP_PARAMS, get_bcftools_cmd, get_vcfcache_root
 
 
 # Get bcftools command once (respects VCFCACHE_BCFTOOLS env var for CI)
@@ -127,10 +127,9 @@ def test_annotate_with_cache(test_scenario, test_sample_with_hits_and_misses,
 
     assert annotation_cache_path is not None, "No annotation cache available"
 
-    from tests.conftest import get_vcfcache_root
 
     # Use the real VEP params that match the Docker build
-    vep_params = get_vcfcache_root() / "recipes" / "docker-annotated" / "params.yaml"
+    vep_params = VEP_PARAMS
     assert vep_params.exists(), f"VEP params not found: {vep_params}"
 
     output_bcf = Path(test_output_dir) / "annotated_output.bcf"
@@ -373,7 +372,7 @@ def test_annotation_consistency_across_scenarios(test_scenario, test_output_dir)
         if not annotation_cache_path.exists():
             pytest.skip("No annotation cache available in annotated scenario")
 
-        vep_params = Path("/app/recipes/docker-annotated/params.yaml")
+        vep_params = VEP_PARAMS
         if not vep_params.exists():
             pytest.skip("VEP params not found")
 
@@ -484,8 +483,7 @@ def test_cache_hit_statistics(test_scenario, test_sample_with_hits_and_misses,
 
     assert annotation_cache_path is not None, "No annotation cache available"
 
-    from tests.conftest import get_vcfcache_root
-    vep_params = get_vcfcache_root() / "recipes" / "docker-annotated" / "params.yaml"
+    vep_params = VEP_PARAMS
 
     output_bcf = Path(test_output_dir) / "cache_stats_test.bcf"
     stats_dir = Path(test_output_dir) / "cache_stats"
@@ -532,8 +530,7 @@ def test_annotation_performance_with_cache(test_scenario, annotation_cache_path,
 
     assert annotation_cache_path is not None
 
-    from tests.conftest import get_vcfcache_root
-    vep_params = get_vcfcache_root() / "recipes" / "docker-annotated" / "params.yaml"
+    vep_params = VEP_PARAMS
 
     output_bcf = Path(test_output_dir) / "perf_test.bcf"
     stats_dir = Path(test_output_dir) / "perf_stats"

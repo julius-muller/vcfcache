@@ -17,7 +17,8 @@ TEST_DATA_DIR = TEST_ROOT / "data" / "nodata"
 TEST_PARAMS = TEST_ROOT / "config" / "test_params.yaml"
 TEST_ANNO_CONFIG = TEST_ROOT / "config" / "test_annotation.yaml"
 # VEP annotation config for annotated scenario (uses real VEP annotations)
-VEP_ANNO_CONFIG = get_vcfcache_root() / "vcfcache" / "recipes" / "docker-annotated" / "annotation.yaml"
+VEP_ANNO_CONFIG = TEST_ROOT / "config" / "vep_annotation.yaml"
+VEP_PARAMS = TEST_ROOT / "config" / "vep_params.yaml"
 
 
 def get_bcftools_cmd():

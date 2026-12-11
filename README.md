@@ -66,7 +66,6 @@ vep_forks: 8
 vep_buffer: 5000
 threads: 8
 temp_dir: "/tmp"
-optional_checks: {}
 ```
 
 ## Published caches

@@ -13,5 +13,3 @@ fasta: "/data/fastvep/GRCh38/Homo_sapiens.GRCh38.dna.toplevel.fa"
 # Annotation sources (.osa2/.osi) used to build the cache: fastVEP's advised 65 kb blocks
 # (sa-build --chunk-bits 16). See README.md.
 sa_dir: "/data/fastvep/sa/GRCh38_65kb"
-
-optional_checks: {}

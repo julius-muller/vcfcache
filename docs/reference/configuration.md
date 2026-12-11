@@ -13,7 +13,7 @@
 | `must_contain_info_tag` | yes | INFO tag the command adds (e.g. `CSQ`, `ANN`); vcfcache checks that the output has it. |
 | `required_tool_version` | yes | Annotator version the cache was built with; compared with the output of `tool_version_command`. |
 | `genome_build` | yes | e.g. `GRCh38`; must equal `genome_build` in `params.yaml`. |
-| `optional_checks` | no | Reserved; leave `{}`. |
+| `optional_checks` | no | Ignored. Recipes of caches built with vcfcache < 0.6.2 contain it, so it is still accepted. |
 
 The machine-specific fields (`annotation_tool_cmd`, `bcftools_cmd`, `temp_dir`,
 `tool_version_command`) are not allowed here; vcfcache tells you if the two files are swapped.
@@ -28,7 +28,7 @@ The machine-specific fields (`annotation_tool_cmd`, `bcftools_cmd`, `temp_dir`,
 | `threads` | yes | Number of parallel shards and bcftools threads. |
 | `genome_build` | yes | Must equal `genome_build` in `annotation.yaml`. |
 | `tool_version_command` | no | Command that prints the annotator version, e.g. `vep \| awk '/ensembl-vep/ {print $NF}'`. |
-| `optional_checks` | no | Reserved; leave `{}`. |
+| `optional_checks` | no | Ignored. Recipes of caches built with vcfcache < 0.6.2 contain it, so it is still accepted. |
 | *anything else* | no | Your own values (paths, forks, buffer sizes) for `${params.name}` in the recipe. |
 
 `cache-build` stores the parameters it used as `params.snapshot.yaml` in the cache. `annotate` uses
@@ -66,7 +66,6 @@ temp_dir: "/scratch/tmp"
 threads: 8
 vep_cache: "/data/vep/cache"
 vep_forks: 8
-optional_checks: {}
 ```
 
 `vcfcache annotate --requirements -a <cache> -y params.yaml` shows the command with all values filled

@@ -37,7 +37,6 @@ vep_forks: 8
 vep_buffer: 5000
 threads: 8
 temp_dir: "/tmp"
-optional_checks: {}
 ```
 
 Check it before the first run. This prints the command with your values filled in and compares your

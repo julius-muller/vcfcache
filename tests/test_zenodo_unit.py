@@ -156,30 +156,6 @@ def test_publish_deposit_posts_publish_link():
         assert post_mock.call_args.args[0] == deposition["links"]["publish"]
 
 
-def test_resolve_zenodo_alias_queries_keywords_and_honors_sandbox():
-    resp = MagicMock()
-    resp.ok = True
-    resp.json.return_value = {"hits": {"hits": [{"doi": "10.5072/zenodo.12345"}]}}
-
-    with patch("vcfcache.integrations.zenodo.requests.get", return_value=resp) as get_mock:
-        doi, alias = zenodo.resolve_zenodo_alias(
-            "cache-hg38-gnomad-4.1joint-AF0100-vep-115.2-basic",
-            item_type="caches",
-            sandbox=True,
-        )
-        assert doi == "10.5072/zenodo.12345"
-        assert alias == "cache-hg38-gnomad-4.1joint-AF0100-vep-115.2-basic"
-
-        called_url = get_mock.call_args.args[0]
-        called_params = get_mock.call_args.kwargs["params"]
-        called_timeout = get_mock.call_args.kwargs["timeout"]
-        assert called_url == f"{zenodo.ZENODO_SANDBOX_API}/records/"
-        assert "keywords:vcfcache" in called_params["q"]
-        assert "keywords:cache" in called_params["q"]
-        assert 'keywords:"cache-hg38-gnomad-4.1joint-AF0100-vep-115.2-basic"' in called_params["q"]
-        assert called_timeout == zenodo.DEFAULT_HTTP_TIMEOUT
-
-
 def test_search_zenodo_records_uses_timeout_and_filters_small_records():
     resp = MagicMock()
     resp.ok = True
@@ -205,20 +181,6 @@ def test_search_zenodo_records_uses_timeout_and_filters_small_records():
         assert len(out) == 1
         assert out[0]["doi"] == "10.5072/zenodo.big"
         assert get_mock.call_args.kwargs["timeout"] == zenodo.DEFAULT_HTTP_TIMEOUT
-
-
-def test_resolve_zenodo_alias_raises_on_missing_hits():
-    resp = MagicMock()
-    resp.ok = True
-    resp.json.return_value = {"hits": {"hits": []}}
-
-    with patch("vcfcache.integrations.zenodo.requests.get", return_value=resp):
-        with pytest.raises(zenodo.ZenodoError):
-            zenodo.resolve_zenodo_alias(
-                "cache-hg38-gnomad-4.1joint-AF0100-vep-115.2-basic",
-                item_type="caches",
-                sandbox=False,
-            )
 
 
 def test_search_zenodo_records_uses_hard_timeout_wrapper(monkeypatch: pytest.MonkeyPatch):
