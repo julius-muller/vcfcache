@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Changed
+- Documentation moved from `WIKI.md` (and the GitHub Wiki) to a documentation site,
+  https://julius-muller.github.io/vcfcache/, built with Zensical from Markdown in `docs/`: get
+  started, guides (own pipeline with recipes for VEP, SnpEff, fastVEP and vep-rs, cohort caches,
+  containers and clusters, output checks, Zenodo, troubleshooting), reference (command line,
+  configuration files, published caches, files and environment), background (how it works,
+  performance, annotator notes, limitations) and a page for AI agents; `llms.txt` and
+  `llms-full.txt` are published with it.
+- The command-line reference is generated from the parser (`scripts/gen_cli_reference.py`);
+  `tests/test_docs.py` checks that it lists every option and that every `vcfcache` call in the docs
+  uses existing commands and options.
+- `KNOWN_LIMITATIONS.md` (it described 0.5 behaviour) is replaced by the Limitations page; the
+  Zenodo metadata templates link to the documentation site.
+
 ## 0.6.1 (2026-12-11)
 
 The package code is the same as in 0.6.0; this release updates the documentation shown on PyPI.

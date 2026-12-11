@@ -1,0 +1,84 @@
+# Documentation site, built with Zensical (reads this file):
+#   uv run --group docs zensical serve            # preview at http://localhost:8000
+#   uv run --group docs zensical build --clean    # writes site/
+#   uv run --group docs llmstxt-standalone build  # adds site/llms.txt and site/llms-full.txt
+site_name: VCFcache
+site_description: Annotate once, reuse everywhere - a variant annotation cache that keeps your annotator's output identical.
+site_url: https://julius-muller.github.io/vcfcache/
+repo_url: https://github.com/julius-muller/vcfcache
+repo_name: julius-muller/vcfcache
+edit_uri: edit/main/docs/
+copyright: GPL-3.0 · Julius Müller
+
+theme:
+  name: material
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - navigation.indexes
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.tabs.link
+    - content.action.edit
+    - content.action.view
+    - toc.follow
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: blue
+      accent: blue
+      toggle:
+        icon: material/weather-night
+        name: Dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: blue
+      accent: blue
+      toggle:
+        icon: material/weather-sunny
+        name: Light mode
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.snippets
+
+nav:
+  - Home: index.md
+  - Get started:
+      - Install: get-started/install.md
+      - Quick start: get-started/quickstart.md
+      - Concepts: get-started/concepts.md
+  - Guides:
+      - Use your own pipeline: guides/own-pipeline.md
+      - Cohort caches: guides/cohort-cache.md
+      - Containers and clusters: guides/containers-hpc.md
+      - Check the output: guides/verify-output.md
+      - Share a cache on Zenodo: guides/share-zenodo.md
+      - Troubleshooting: guides/troubleshooting.md
+  - Reference:
+      - Command line: reference/cli.md
+      - Configuration files: reference/configuration.md
+      - Published caches: reference/caches.md
+      - Files and environment: reference/environment.md
+  - Background:
+      - How it works: background/how-it-works.md
+      - Performance: background/performance.md
+      - Annotator notes: background/annotator-notes.md
+      - Limitations: background/limitations.md
+  - For agents: agents.md
+  - Changelog: changelog.md

@@ -33,6 +33,7 @@ dependencies = [
 "Homepage" = "https://github.com/julius-muller/vcfcache"
 "Source" = "https://github.com/julius-muller/vcfcache"
 "Issues" = "https://github.com/julius-muller/vcfcache/issues"
+"Documentation" = "https://julius-muller.github.io/vcfcache/"
 
 [project.optional-dependencies]
 parquet = [
@@ -52,6 +53,10 @@ dev = [
 gnomad = [
    "hail>=0.2.127" # for pulling from gnomAD via scripts/export_gnomad_hail.py; >=0.2.127 fixes GHSA OIDC email-claim verification - HUGE number of deps, increases docker by 1GB!
 ]
+
+[dependency-groups]
+# Documentation site (docs/, mkdocs.yml): uv run --group docs zensical build --clean
+docs = ["zensical==0.1.6", "llmstxt-standalone==0.2.0"]
 
 [project.scripts]
 vcfcache = "vcfcache.cli:main"
