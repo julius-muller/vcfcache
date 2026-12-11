@@ -29,9 +29,6 @@ running the annotator on the whole file.
 3. **`vcfcache annotate`** takes the annotations of your sample's variants from the cache, runs your
    command on the variants that are not in it, and merges both.
 
-The gain grows with the input size and with what the annotator spends per variant: whole genomes
-gain most, exomes 2-4x, gene panels little.
-
 ## Install
 
 ```bash
@@ -119,15 +116,19 @@ of your samples' variants than gnomAD alone.
 
 ## Good to know
 
-- Cached output is written with fast BGZF compression (level 1); use `--output-compression-level 6`
-  for smaller files.
-- fastVEP reads its sources in 65 kb blocks. For genomes and exomes, a second copy of the sources in
-  1 kb blocks for the misses raises the gain (genome 2.0x → 3.5x; recipe
-  `vcfcache/recipes/grch38_fastvep0.5`).
-- Ensembl VEP fills `HGNC_ID` for a few genes depending on the other variants in the run
-  ([ensembl-vep#1959](https://github.com/Ensembl/ensembl-vep/issues/1959)), so a few records per
-  genome can differ in that field between a cached and a direct run. This is a VEP issue, not a
-  cache error.
+- **Your annotations, unchanged.** vcfcache never edits an annotation: every value in the output was
+  written by your annotator, either in this run or when the cache was built. If an annotator does
+  not give the same answer for a variant every time, that shows up here as it would between two of
+  its own runs. Ensembl VEP, for example, fills `HGNC_ID` for a few genes depending on how it
+  buffers variants ([ensembl-vep#1959](https://github.com/Ensembl/ensembl-vep/issues/1959)).
+- **What decides the gain:** how many of your variants are in the cache and how long your annotator
+  takes per variant. With the gnomAD AF ≥ 1% cache, about 92% of a typical genome's variants are
+  hits; adding your own cohort raises that. Slow, rich pipelines gain most; small gene panels gain
+  little, because there the annotator's start-up dominates.
+- **One cache, one recipe.** A cache holds the output of one exact command and tool version.
+  `vcfcache annotate --requirements -a <cache>` shows that command and checks your installed version.
+- **Input:** VCF, VCF.gz or BCF, sorted and indexed (`bcftools index`).
+- **Output:** BCF with fast compression (level 1); `--output-compression-level 6` gives smaller files.
 
 ## Documentation
 
