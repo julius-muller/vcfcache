@@ -9,6 +9,10 @@ This script fetches those folders (read only, over ssh) and writes three tidy ta
   data/runs.tsv     one row per timed run (also arms that were killed, status != ok)
   data/compare.tsv  one row per cached run and comparison category (cached vs direct output)
   data/genomes.tsv  the genomes and their misses against both caches (campaign/cohort40_prep.sh)
+  data/builds.tsv   one row per cache part annotated before the campaign (cohort40.sh part mode, and
+                    the VEP 116.3 and SnpEff mission parts): records, wall time, node (16 threads)
+  data/caches.tsv   records of the caches: the blueprint, the annotated sites beyond it, and those of
+                    the 6 training genomes (the cohort cache = blueprint + training sites)
 
 Experiments (column `experiment`):
   campaign     ITCCprod (Intel Broadwell, 16 cores, 30 GB per node): 40 genomes x 4 annotators,
@@ -49,6 +53,10 @@ CLUSTERS = {  # name: ssh target, paths (globs below ROOT)
             "cohort40/*/panel_*/runs.tsv",
             "cohort40/*/panel_*/compare.tsv",
             "cohort40/prep/missrate.tsv",
+            "cohort40/*/parts/*.tsv",
+            "vep116/mission/parts.tsv",
+            "snpeff/mission/parts.tsv",
+            "cohort40/logs/measure-fastvep-*.out",
         ],
     ),
     "itccdev": (
@@ -273,6 +281,74 @@ def collect(raw: Path) -> tuple[list[dict], list[dict]]:
     return runs, cmps
 
 
+BUILD_COLS = ["scenario", "annotator", "set", "part", "records", "wall_s", "host"]
+MISSION_PARTS = {
+    "vep116",
+    "snpeff",
+}  # full scenario: their bp and new parts come from the mission
+
+
+def builds(raw: Path) -> list[dict]:
+    """Annotated cache parts per scenario and annotator (16 threads, one exclusive node each)."""
+    rows: list[dict] = []
+    base = raw / "itccprod"
+
+    def add(scenario: str, an: str, rec: list[str]) -> None:
+        name, records, wall, host = rec
+        kind, _, k = name.partition("-")
+        rows.append(
+            {
+                "scenario": scenario,
+                "annotator": an,
+                "set": kind,
+                "part": k,
+                "records": records,
+                "wall_s": wall,
+                "host": host,
+            }
+        )
+
+    for f in sorted((base / "cohort40").glob("*/parts/*.tsv")):
+        an, _, scenario = f.parent.parent.name.partition("_")
+        if an not in ANNOTATORS:
+            continue
+        for rec in read_tsv(f):
+            add(scenario or "full", an, rec)
+    for an in sorted(MISSION_PARTS):
+        for rec in read_tsv(base / an / "mission" / "parts.tsv"):
+            if rec[0].split("-")[0] in ("bp", "new"):
+                add("full", an, rec)
+    have = defaultdict(set)
+    for r in rows:
+        have[(r["scenario"], r["annotator"])].add(r["set"])
+    for k, sets in sorted(have.items()):
+        if sets != {"bp", "new", "extra"}:
+            sys.exit(f"cache parts of {k}: only {sorted(sets)}")
+    return rows
+
+
+def cache_records(raw: Path) -> dict[str, str]:
+    """Records of the blueprint, of the annotated sites beyond it and of the training genomes'
+    sites beyond it, as logged by every campaign node (they must agree).
+    """
+    pat = re.compile(
+        r"caches: blueprint (\d+), beyond it (\d+), of the training genomes (\d+)"
+    )
+    seen = {
+        m.groups()
+        for f in (raw / "itccprod" / "cohort40" / "logs").glob("measure-fastvep-*.out")
+        for m in pat.finditer(f.read_text(errors="replace"))
+    }
+    if len(seen) != 1:
+        sys.exit(f"cache record counts: {len(seen)} different values in the logs")
+    bp, beyond, train = seen.pop()
+    return {
+        "blueprint": bp,
+        "beyond_blueprint": beyond,
+        "training_beyond_blueprint": train,
+    }
+
+
 def part(r: dict) -> str:
     """The part of the campaign a row belongs to: its scenario (whole genomes) or its assay."""
     return r["scenario"] if r["assay"] == "wgs" else r["assay"]
@@ -388,6 +464,12 @@ def main() -> None:
     print(f"data/genomes.tsv: {len(genomes) - 1} genomes")
     write(DATA / "runs.tsv", RUN_COLS, runs)
     write(DATA / "compare.tsv", CMP_COLS, cmps)
+    write(DATA / "builds.tsv", BUILD_COLS, builds(raw))
+    (DATA / "caches.tsv").write_text(
+        "cache\trecords\n"
+        + "".join(f"{k}\t{v}\n" for k, v in cache_records(raw).items())
+    )
+    print("data/caches.tsv: 3 rows")
 
 
 if __name__ == "__main__":

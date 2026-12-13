@@ -14,6 +14,9 @@ and the direct outputs of a genome equal across clusters and core counts. Then:
       the three scenarios (vanilla, light, full) side by side: speed-up and time per genome
   scaling_table.{tsv,md}, scaling_figure.{png,pdf}
       2 genomes on ITCCdev with 1-16 cores and with memory limits
+  builds_table.{tsv,md}
+      the cost of building the caches (annotating their sites) against the time they save per
+      genome: break-even and node-days returned for 100 and 1,000 genomes
 
 D = direct (uncached) time, C = cached time, R = rerun time (a cache holding all of the genome's
 variants: vcfcache's own cost), m = miss fraction.
@@ -585,6 +588,121 @@ def write_assays(rows: list[dict]) -> None:
     ]
     (RES / "assays_table.tsv").write_text("\n".join(lines) + "\n")
     (RES / "assays_table.md").write_text("\n".join(md) + "\n")
+
+
+# ---------------------------------------------------------------- cache builds
+BUILD_ARMS = ["af001", "af001_n10", "cohort", "cohort_n10"]
+
+
+def builds(u: dict) -> list[dict]:
+    """Write builds_table.{tsv,md}: build cost of each cache against its saving per genome.
+
+    A cache is built by annotating its sites in parts, each part on one exclusive node with 16
+    threads (data/builds.tsv); the timed runs also have a node each, so both are node time. The
+    AF >= 1% cache annotates the blueprint. The cohort cache adds the training genomes' sites beyond
+    the blueprint; they were annotated as part of all sites beyond it (the new and extra parts), so
+    their cost is estimated as their records x the time per record of those parts.
+    """
+    parts: dict[tuple, dict] = defaultdict(lambda: {"bp": [0.0, 0], "beyond": [0.0, 0]})
+    for r in read("builds.tsv"):
+        acc = parts[(r["scenario"], r["annotator"])][
+            "bp" if r["set"] == "bp" else "beyond"
+        ]
+        acc[0] += float(r["wall_s"])
+        acc[1] += int(r["records"])
+    n = {r["cache"]: int(r["records"]) for r in read("caches.tsv")}
+    rows = []
+    for scenario in SOURCES:
+        pts = campaign_points(u, scenario)
+        for an in ANNOTATORS:
+            if (scenario, an) not in parts:
+                continue
+            bp_s, bp_n = parts[(scenario, an)]["bp"]
+            be_s, be_n = parts[(scenario, an)]["beyond"]
+            assert bp_n == n["blueprint"], (
+                f"{scenario} {an}: blueprint parts incomplete"
+            )
+            ext = n["training_beyond_blueprint"] * be_s / be_n
+            for arm in BUILD_ARMS:
+                g = [x for x in pts if x["an"] == an and x["arm"] == arm]
+                if not g:
+                    continue
+                build = bp_s + (ext if arm.startswith("cohort") else 0.0)
+                saved = med(x["D"] - x["C"] for x in g)
+                rows.append(
+                    dict(
+                        scenario=scenario,
+                        an=an,
+                        arm=arm,
+                        records=n["blueprint"]
+                        + (
+                            n["training_beyond_blueprint"]
+                            if arm.startswith("cohort")
+                            else 0
+                        ),
+                        bp_s=bp_s,
+                        bp_us=bp_s / bp_n * 1e6,
+                        beyond_us=be_s / be_n * 1e6,
+                        ext_s=ext if arm.startswith("cohort") else 0.0,
+                        build_s=build,
+                        D=med(x["D"] for x in g),
+                        saved=saved,
+                        even=build / saved,
+                        net100=(100 * saved - build) / 86400,
+                        net1000=(1000 * saved - build) / 86400,
+                    )
+                )
+    head = [
+        "scenario", "annotator", "cache", "miss_width", "cache_records", "blueprint_build_s",
+        "us_per_record_blueprint", "us_per_record_beyond", "training_sites_build_s", "build_s",
+        "direct_s", "saved_per_genome_s", "break_even_genomes", "node_days_net_100",
+        "node_days_net_1000",
+    ]  # fmt: skip
+    lines = ["\t".join(head)]
+    for r in rows:
+        cache, width = ARMS[r["arm"]]
+        lines.append(
+            "\t".join(
+                [
+                    r["scenario"],
+                    ANNOTATORS[r["an"]],
+                    cache,
+                    width if r["an"] == "fastvep" else "-",
+                ]
+                + [str(r["records"]), f"{r['bp_s']:.0f}", f"{r['bp_us']:.0f}"]
+                + [f"{r['beyond_us']:.0f}", f"{r['ext_s']:.0f}", f"{r['build_s']:.0f}"]
+                + [f"{r['D']:.1f}", f"{r['saved']:.1f}", f"{r['even']:.2f}"]
+                + [f"{r['net100']:.2f}", f"{r['net1000']:.1f}"]
+            )
+        )
+    md = [
+        "# Cache builds: cost against the time saved per genome (ITCCprod)",
+        "",
+        "| Scenario | Annotator | Cache | Miss-step blocks | Build, node-hours | Saved per genome, min "
+        "| Break-even, genomes | Node-days returned, 100 / 1,000 genomes |",
+        "|---|---|---|---|---|---|---|---|",
+    ]
+    for r in rows:
+        cache, width = ARMS[r["arm"]]
+        md.append(
+            f"| {r['scenario']} | {ANNOTATORS[r['an']]} | {cache} | "
+            f"{width if r['an'] == 'fastvep' else '-'} | {r['build_s'] / 3600:.2f} | "
+            f"{r['saved'] / 60:.1f} | {r['even']:.1f} | {r['net100']:.1f} / {r['net1000']:.0f} |"
+        )
+    md += [
+        "",
+        f"Build = annotating the cache's sites with the scenario's pipeline, in parts of about 1.3-1.6 M "
+        f"records, each on one exclusive node with 16 threads. AF >= 1% cache: the "
+        f"{n['blueprint']:,} blueprint sites. Cohort cache: plus the "
+        f"{n['training_beyond_blueprint']:,} sites of the 6 training genomes beyond the blueprint, "
+        f"costed at the time per record of all {n['beyond_blueprint']:,} annotated sites beyond the "
+        f"blueprint. Saved = median over the 40 genomes of D - C (each run on its own node, 8 "
+        f"threads); break-even = build / saved; returned = (genomes x saved - build) in node-days. "
+        f"fastVEP's 1 kb rows use the same cache; preparing its 1 kb source copy is not included.",
+    ]
+    (RES / "builds_table.tsv").write_text("\n".join(lines) + "\n")
+    (RES / "builds_table.md").write_text("\n".join(md) + "\n")
+    return rows
 
 
 # ---------------------------------------------------------------- calibration
@@ -1544,6 +1662,8 @@ def main() -> None:
                 logtime=True,
             )
         print("assays: panel, exome and genome side by side")
+    if (DATA / "builds.tsv").exists():
+        print(f"builds: {len(builds(u))} rows")
     if any(k[0] == "calibration" for k in u):
         _, pairs = calibration(u)
         if fig:
