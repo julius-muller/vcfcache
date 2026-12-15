@@ -12,12 +12,12 @@
 2. **Look up** each shard in the cache. A record is a hit only if the cache has exactly the same
    chromosome, position, reference and alternative allele. Multiallelic records, duplicates and
    anything else the cache cannot answer exactly are misses.
-3. **Annotate the misses.** They stream into your recipe as soon as they are found, so the annotator
-   starts loading its data while the lookup is still running. The recipe sees each record as it is
+3. **Annotate the misses.** Recipes that read the input once with `bcftools view ${INPUT_BCF}`
+   can start while lookup is running. Others read a staged file. The recipe sees each record as it is
    in your file.
 4. **Merge** hits and annotated misses back into one file in input order. The shards are joined by
-   copying their compressed blocks, so nothing is decoded or recompressed after annotation, and their
-   indexes are joined instead of indexing the output again.
+   copying their compressed blocks, avoiding a final recompression pass. Compatible shard indexes
+   can be joined instead of indexing the output again.
 
 A run without the cache (`--uncached`) runs only step 3, on every record: that is exactly the direct
 annotation.
@@ -40,7 +40,6 @@ made), which is why multiallelic sample records are always misses.
 
 ## Why the cost is lower
 
-Looking up a record in the cache costs vcfcache about 9 µs per variant plus a fixed 15-20 s to read
-the 18.9 M-site cache. Annotating a variant from scratch costs the annotator far more: it computes
-consequences on every overlapping transcript and queries each annotation source. See
+A hit avoids repeating consequence prediction and database lookups. The benefit depends on how
+expensive those are relative to reading and assembling the output. See
 [Performance](performance.md) for what this means per annotator.

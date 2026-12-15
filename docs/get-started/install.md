@@ -2,23 +2,27 @@
 
 !!! abstract "In short"
     `uv pip install vcfcache` (or `pip install vcfcache`) with Python ≥ 3.11 and `bcftools` ≥ 1.20 on
-    your `PATH`. The Docker image includes bcftools. Check with `vcfcache demo`.
+    your `PATH`. The demo also uses `bgzip` and `tabix` (HTSlib). The Docker image includes all three.
 
 === "pip / uv"
 
     ```bash
-    uv pip install vcfcache        # or: pip install vcfcache
+    python -m venv .venv
+    source .venv/bin/activate
+    python -m pip install vcfcache     # or: uv pip install vcfcache
     vcfcache --help
     ```
 
     vcfcache calls `bcftools` (version 1.20 or newer) for all file work. Install it from your package
-    manager, conda (`conda install -c bioconda bcftools`) or [htslib.org](https://www.htslib.org/).
+    manager, conda (`conda install -c conda-forge -c bioconda 'bcftools>=1.20' htslib`)
+    or [htslib.org](https://www.htslib.org/). Check `bcftools --version` and
+    `command -v bgzip tabix`. On Debian/Ubuntu the `tabix` package supplies both tools.
 
 === "Docker"
 
     ```bash
     docker pull ghcr.io/julius-muller/vcfcache:latest
-    docker run --rm ghcr.io/julius-muller/vcfcache:latest --help
+    docker run --rm ghcr.io/julius-muller/vcfcache:latest demo
     ```
 
     The image contains vcfcache and bcftools, not an annotator. See
@@ -27,7 +31,7 @@
 === "Apptainer"
 
     ```bash
-    apptainer exec docker://ghcr.io/julius-muller/vcfcache:latest vcfcache --help
+    apptainer exec docker://ghcr.io/julius-muller/vcfcache:latest vcfcache demo
     ```
 
 === "From source"
@@ -40,14 +44,15 @@
     python -m pytest tests -q
     ```
 
-## Check the installation
+## Check the Python installation
 
 ```bash
 vcfcache demo
 ```
 
 The demo builds a blueprint and a cache from bundled data, annotates a sample with and without the
-cache and checks that both outputs agree. It needs only bcftools and takes a few seconds.
+cache and checks that both outputs agree. Look for `SUCCESS: Cached and uncached outputs are identical!`.
+Next, [try the example](tutorial.md) or go to [VEP](quickstart.md) or [fastVEP](fastvep.md).
 
 ## Use a different bcftools
 

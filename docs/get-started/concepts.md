@@ -8,7 +8,7 @@
 ## Blueprint
 
 A set of variant sites without samples or INFO fields, for example the 18.9 M sites with allele
-frequency ≥ 1% in any gnomAD v4.1 population. Build one from any VCF/BCF (`blueprint-init`), add more
+frequency ≥ 1% in any gnomAD v4.1 population. Build one from indexed BGZF VCF or BCF (`blueprint-init`), add more
 sites later (`blueprint-extend`), or reuse the one inside a downloaded cache.
 
 ## Cache
@@ -57,5 +57,5 @@ annotator per variant, the larger the gain ([performance](../background/performa
 
 - The same reference build as the cache, and the same contig names (`chr1` vs `1`); vcfcache does not
   rename contigs and stops if input and cache share no contig.
-- Sorted and indexed input (`bcftools index`).
+- [Sorted and indexed BCF or BGZF-compressed VCF](../guides/compatibility.md#prepare-input).
 - The genome build is declared in both `params.yaml` and `annotation.yaml` and must match.

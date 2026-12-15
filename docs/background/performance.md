@@ -1,15 +1,27 @@
 # Performance
 
 !!! abstract "In short"
-    With the public gnomAD AF ≥ 1% cache a whole genome runs 3.6x (fastVEP) to 12x (Ensembl VEP)
-    faster, an exome 2-4x, a gene panel 1.1-2.3x. The gain is largest when the annotator is slow per
-    variant and the input has few misses.
+    With **custom multi-source recipes**, median whole-genome speedups were 3.55× to 12.15×.
+    The public gnomAD ≥1% **blueprint** supplies the sites; it does not supply these pipelines.
+    [Ready-made caches](../reference/caches.md) contain different recipes.
 
-## Measured
+## Which fastVEP result applies to me?
+
+| Whole-genome configuration | Median speedup |
+|---|---:|
+| Core, no supplementary sources (closest to the public recipe) | 2.00× |
+| 11 sources, standard 65 kb blocks | 1.95× |
+| Same 11 sources, 1 kb copies for misses only | 3.55× |
+
+The direct runs used the standard source layout. Extra sources can increase **minutes saved**
+without increasing the speedup ratio. [Compare all scenarios](https://github.com/julius-muller/vcfcache/blob/main/benchmarks/results/scenarios_table.md).
+
+## Measured with custom pipelines
 
 Medians of 40 genomes (20 KPGP, 20 SGDP; 4.5-6.2 M variants each), also cut to the Twist core exome
 (about 82 k variants) and the ACMG SF v3.3 genes (about 270 variants); 11 annotation sources (SnpEff
-8), one 16-core node; vcfcache 0.6.0. Time per sample, direct → with the gnomAD AF ≥ 1% cache:
+8), one 16-core node; vcfcache 0.6.0. Panel and exome inputs are subsets of the same genomes.
+Times exclude one-time setup. Speedups are medians of paired ratios, not ratios of rounded times.
 
 | Annotator | Gene panel | Exome | Genome |
 |---|---|---|---|
@@ -21,14 +33,15 @@ Medians of 40 genomes (20 KPGP, 20 SGDP; 4.5-6.2 M variants each), also cut to t
 fastVEP with a 1 kb copy of its sources for the misses of exomes and genomes
 ([recipe tip](../guides/own-pipeline.md)). With a cache that also holds six genomes of the same
 cohorts the genome speed-ups rise (VEP 15.8x, vep-rs 8.6x, SnpEff 9.3x), and a sample already in the
-cache runs 54x (SnpEff) to 243x (VEP) faster. Every cached output was checked against the direct one.
+cache runs 11× (fastVEP) to 243× (VEP) faster. All-hit reruns are controls, not new samples.
+Every output was compared with direct annotation; [known differences](annotator-notes.md) include VEP HGNC_ID.
 Data, scripts and more results (pipeline sizes, a second CPU type, scaling with cores and memory):
 [`benchmarks/`](https://github.com/julius-muller/vcfcache/tree/main/benchmarks).
 
 ## What decides the gain
 
 A cached run costs vcfcache's own work **R** plus the annotator's work on the misses. With direct
-time **D** and miss fraction **m**, the best possible speed-up is
+time **D** and miss fraction **m**, a useful reference assuming equal per-variant cost is
 
 ```text
 ideal speed-up = D / (R + m × D)
@@ -52,5 +65,5 @@ the genome still open most blocks (58% of the ideal with 1 kb blocks for the mis
 - **Many misses.** Inputs from populations less represented in gnomAD; a [cohort
   cache](../guides/cohort-cache.md) helps.
 
-The size of the cache barely matters: lookups go through the cache's index, and for small inputs
-vcfcache reads only the windows of the cache around the input's records.
+Cache size and storage speed can matter. For sparse input VCFcache restricts reads to indexed windows;
+for dense input it can scan whole contigs. [Estimate your own break-even](../guides/compatibility.md#storage-and-payback).

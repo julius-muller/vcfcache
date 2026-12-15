@@ -8,18 +8,19 @@
 
 ## Docker
 
+To inspect an installed recipe, set `CACHE` to its absolute path on the host:
+
 ```bash
 docker run --rm \
-  -v ~/.cache/vcfcache:/root/.cache/vcfcache \
-  -v $PWD:/work -w /work \
+  -v "$CACHE:/recipe:ro" \
   ghcr.io/julius-muller/vcfcache:latest \
-  annotate --requirements -a /root/.cache/vcfcache/caches/gnomad_v4.1_GRCh38_joint_af001/cache/vep116.3_e
+  list --inspect /recipe
 ```
 
 The annotator has to be reachable from where vcfcache runs. Two common set-ups:
 
 - **vcfcache on the host, annotator in a container**: install vcfcache with pip and set
-  `annotation_tool_cmd: "apptainer exec /images/vep_116.3.sif vep"` (or a `docker run ...` call).
+    `annotation_tool_cmd: "apptainer exec /images/vep_116.3.sif vep"` (or a `docker run -i ...` call).
   Give `tool_version_command` the same prefix.
 - **Both in one image**: build your own image `FROM ghcr.io/julius-muller/vcfcache` with the
   annotator added.
@@ -29,9 +30,11 @@ there.
 
 ## Apptainer / Singularity
 
+For annotation inside Apptainer use an image **including your annotator**, e.g.:
+
 ```bash
-apptainer exec docker://ghcr.io/julius-muller/vcfcache:latest \
-  vcfcache annotate -a $CACHE -y params.yaml -i sample.bcf -o sample_annotated.bcf
+apptainer exec --bind /data my-vcfcache-with-vep.sif \
+  vcfcache annotate -a "$CACHE" -y params.yaml -i sample.bcf -o sample_annotated.bcf
 ```
 
 ## Slurm and other schedulers
@@ -40,11 +43,12 @@ apptainer exec docker://ghcr.io/julius-muller/vcfcache:latest \
   `params.yaml` sets the number of parts and bcftools threads. Request at least as many cores.
 - The annotator's own threads (VEP `--fork`, fastVEP `RAYON_NUM_THREADS`) are part of your recipe;
   set them through parameters.
-- Put `temp_dir` on local disk; it holds the shards and the misses during a run.
-- Memory: vcfcache itself needs little; the annotator's needs are unchanged from a direct run.
+- Shards and misses live under the run's statistics directory. Use `--stats-dir` to place
+  them on fast disk; copy back the statistics before scratch storage expires.
+- Measure peak memory on a representative run. Lookup and annotation can overlap.
 
 ```bash
 #!/bin/bash
 #SBATCH -c 16 --mem 32G -t 2:00:00
-vcfcache annotate -a $CACHE -y params.yaml -i $1 -o ${1%.bcf}.annotated.bcf
+vcfcache annotate -a "$CACHE" -y params.yaml -i "$1" -o "${1%.bcf}.annotated.bcf"
 ```

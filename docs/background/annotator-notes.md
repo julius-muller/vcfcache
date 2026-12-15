@@ -13,8 +13,9 @@ variants are processed together with it
 ([ensembl-vep#1959](https://github.com/Ensembl/ensembl-vep/issues/1959); a fix is proposed in
 [#2056](https://github.com/Ensembl/ensembl-vep/pull/2056)). A cached run hands VEP a different set of
 variants than a direct run, so for these genes the field can be filled in one and empty in the other.
-In our 40 genomes this concerned 164-277 of 4.6-6.2 M records per genome (genes such as GYPA, GYPB,
-FGF7P3, GUSBP5 and PRAMENP), and only that field.
+In the full 40-genome VEP benchmark with the gnomAD ≥1% blueprint, **67–432 records per genome**
+differed in this field alone (8,431 of 196,029,605 total; [comparison data](https://github.com/julius-muller/vcfcache/blob/main/benchmarks/data/compare.tsv)).
+This is a value difference, not a change of order.
 
 ## Ensembl VEP: `CLIN_SIG` order
 
@@ -36,5 +37,6 @@ If you compare the complete `ANN` field, expect such warning-only differences in
 
 ## How to compare
 
-Compare records field by field and treat the fields above as lists or sets; see
+Compare records field by field. Distinguish changed values from reordered lists and report
+any unexplained difference. See
 [Check the output](../guides/verify-output.md).

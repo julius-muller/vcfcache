@@ -13,9 +13,14 @@ and the Ensembl VEP speed-up rose from 12.2x to 15.8x ([benchmark](../background
 
 ## How
 
+Start from an indexed site list, or follow [the blueprint download instructions](own-pipeline.md#3-build-the-cache)
+and skip the local initialization. Use [your recipe and parameters](own-pipeline.md). Do not
+publish cohort-derived sites without appropriate permission; removing genotypes is not anonymization.
+
 ```bash
+# ROOT is a private working copy, not the public download directory.
 ROOT=my_cohort_root
-vcfcache blueprint-init -i gnomad_sites.bcf -o $ROOT -y params.yaml   # or copy a downloaded blueprint
+vcfcache blueprint-init -i gnomad_sites.bcf -o "$ROOT" -y params.yaml
 vcfcache blueprint-extend -d $ROOT -i cohort_genome1.bcf -y params.yaml
 vcfcache blueprint-extend -d $ROOT -i cohort_genome2.bcf -y params.yaml
 vcfcache cache-build -d $ROOT -n my_vep -a annotation.yaml -y params.yaml
@@ -26,8 +31,7 @@ not updated: run `cache-build` again (it annotates every site of the extended bl
 
 ## Is it worth it?
 
-The extra cost is one `cache-build` over the whole blueprint; with 18.9 M gnomAD sites that is
-roughly the time of four direct whole-genome runs. Each later genome then saves the time its extra
+The extra cost is one `cache-build` over the extended blueprint. [Estimate the payback](compatibility.md#storage-and-payback). Each later genome then saves the time its extra
 hits would have cost. Rules of thumb:
 
 - Many samples (hundreds) from one population, especially one less represented in gnomAD: yes.

@@ -5,12 +5,14 @@
     only exact biallelic matches, so differently represented variants are annotated by your recipe
     instead. Your recipe must keep every record.
 
-- **Sorted and indexed input.** vcfcache cuts the input by position and does not sort it.
+- **[Sorted and indexed input](../guides/compatibility.md#prepare-input).** Use BCF or BGZF-compressed VCF, not stdin.
+- **Allele-specific annotations only.** Results must not depend on genotype, other samples or other
+  records. Pin the data releases as well as the recipe. Check [known differences](annotator-notes.md).
 - **Same genome build and contig names as the cache.** No liftover or renaming (`chr1` vs `1`);
   vcfcache stops if input and cache share no contig.
 - **Exact matches only.** A hit needs the same chromosome, position, REF and ALT. Multiallelic records,
   differently normalised indels and duplicate records are annotated by the recipe. This costs hits,
-  not correctness; normalise and split your input upstream (`bcftools norm -m-`) if you want more
+  not correctness; normalise and split your input upstream (split with `bcftools norm -m-`; left-align with `-f reference.fa`) if you want more
   hits.
 - **Recipes must keep every record.** Filters, splitting or merging inside the recipe make vcfcache
   stop before it writes the output.

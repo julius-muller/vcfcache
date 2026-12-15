@@ -3,7 +3,7 @@
 #   uv run --group docs zensical build --clean    # writes site/
 #   uv run --group docs llmstxt-standalone build  # adds site/llms.txt and site/llms-full.txt
 site_name: VCFcache
-site_description: Annotate once, reuse everywhere - a variant annotation cache that keeps your annotator's output identical.
+site_description: Reuse variant annotations with your existing pipeline. Start with a public cache or build your own.
 site_url: https://julius-muller.github.io/vcfcache/
 repo_url: https://github.com/julius-muller/vcfcache
 repo_name: julius-muller/vcfcache
@@ -61,9 +61,12 @@ nav:
   - Home: index.md
   - Get started:
       - Install: get-started/install.md
-      - Quick start: get-started/quickstart.md
+      - Five-minute tutorial: get-started/tutorial.md
+      - Ensembl VEP: get-started/quickstart.md
+      - fastVEP: get-started/fastvep.md
       - Concepts: get-started/concepts.md
   - Guides:
+      - Compatibility and upkeep: guides/compatibility.md
       - Use your own pipeline: guides/own-pipeline.md
       - Cohort caches: guides/cohort-cache.md
       - Containers and clusters: guides/containers-hpc.md

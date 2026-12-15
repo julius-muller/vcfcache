@@ -7,7 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Fixed
+- Downloading another Zenodo archive no longer replaces an existing root. A new recipe
+  can join an identical blueprint; conflicts require another destination.
+- With a pinned version and a configured command, local requirements checks, cache builds
+  and annotation reject mismatches. Inspection without `-y` does not run snapshot commands.
+- Numeric INFO tags now work for hit detection and full statistics. Demo failures return
+  a nonzero exit code. The CLI explains how to prepare indexed input instead of advertising stdin.
+
 ### Changed
+- Shorter README and ggplot2 figures, tested offline tutorial, optional public HG002 example,
+  separate VEP and fastVEP quick starts, compatibility and maintenance guidance.
 - Documentation moved from `WIKI.md` (and the GitHub Wiki) to a documentation site,
   https://julius-muller.github.io/vcfcache/, built with Zensical from Markdown in `docs/`: get
   started, guides (own pipeline with recipes for VEP, SnpEff, fastVEP and vep-rs, cohort caches,

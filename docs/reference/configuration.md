@@ -10,8 +10,8 @@
 | Field | Required | Meaning |
 |---|---|---|
 | `annotation_cmd` | yes | Shell command that reads `${INPUT_BCF}` and writes `${OUTPUT_BCF}`. Runs with `set -euo pipefail`. |
-| `must_contain_info_tag` | yes | INFO tag the command adds (e.g. `CSQ`, `ANN`); vcfcache checks that the output has it. |
-| `required_tool_version` | yes | Annotator version the cache was built with; compared with the output of `tool_version_command`. |
+| `must_contain_info_tag` | yes | INFO tag the command adds (e.g. `CSQ`, `ANN`); its header definition is required. Missing values trigger annotation. |
+| `required_tool_version` | yes | Annotator version the cache was built with; see [version checks](#version-checks). |
 | `genome_build` | yes | e.g. `GRCh38`; must equal `genome_build` in `params.yaml`. |
 | `optional_checks` | no | Ignored. Recipes of caches built with vcfcache < 0.6.2 contain it, so it is still accepted. |
 
@@ -24,15 +24,16 @@ The machine-specific fields (`annotation_tool_cmd`, `bcftools_cmd`, `temp_dir`,
 |---|---|---|
 | `annotation_tool_cmd` | yes | How to call the annotator: `vep`, a full path, or a container call. |
 | `bcftools_cmd` | yes | bcftools used inside the recipe. |
-| `temp_dir` | yes | Directory for intermediate files during a run (local disk is best). |
-| `threads` | yes | Number of parallel shards and bcftools threads. |
+| `temp_dir` | yes | Required configuration key, available to your recipe. Annotation shards use the run's work directory under `--stats-dir`, not this setting. |
+| `threads` | yes | Parallelism budget; small inputs can use fewer shards. |
 | `genome_build` | yes | Must equal `genome_build` in `annotation.yaml`. |
 | `tool_version_command` | no | Command that prints the annotator version, e.g. `vep \| awk '/ensembl-vep/ {print $NF}'`. |
 | `optional_checks` | no | Ignored. Recipes of caches built with vcfcache < 0.6.2 contain it, so it is still accepted. |
 | *anything else* | no | Your own values (paths, forks, buffer sizes) for `${params.name}` in the recipe. |
 
 `cache-build` stores the parameters it used as `params.snapshot.yaml` in the cache. `annotate` uses
-that file when you give no `-y`, which only works on the machine that built the cache.
+that file when you give no `-y`. This requires compatible paths and executables. Only use trusted
+recipes and parameters: they contain executable shell commands.
 
 ## Variables in annotation_cmd
 
@@ -68,5 +69,16 @@ vep_cache: "/data/vep/cache"
 vep_forks: 8
 ```
 
-`vcfcache annotate --requirements -a <cache> -y params.yaml` shows the command with all values filled
-in, lists the parameters the recipe needs, and checks the annotator version.
+## Version checks
+
+Use `vcfcache annotate --requirements -a "$CACHE" -y params.yaml` before your first run.
+Review the recipe, resource paths, build and tool version. Without `-y` you are inspecting
+the builder’s snapshot, not verifying your installation.
+
+- **0.6.1:** compare the reported version yourself. A check mark only indicates command success.
+- **Current main:** if a pin and command are configured, inspection with `-y`, cache building
+  and annotation fail on a mismatch, failed command or empty output. The command should print
+  one version to stdout (e.g. `116.3` or `fastvep 0.5.0`). Empty pins or omitted commands skip
+  the automatic comparison. Verify manually in this case.
+
+Neither check validates plugin versions or source files. [When to rebuild](../guides/compatibility.md#when-to-rebuild).

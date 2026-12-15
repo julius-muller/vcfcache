@@ -1,19 +1,24 @@
 # Check the output
 
 !!! abstract "In short"
-    Annotate one sample with and without the cache (`--uncached`) and compare the records. With a
-    deterministic annotator they are identical. Do this once per new cache or recipe.
+    Annotate one sample with and without the cache (`--uncached`) and compare the records. Do this
+    for each new recipe and data release, before processing a cohort.
 
 ```bash
-vcfcache annotate -a $CACHE -y params.yaml -i sample.bcf -o cached.bcf   --stats-dir st_cached
-vcfcache annotate -a $CACHE -y params.yaml -i sample.bcf -o direct.bcf   --stats-dir st_direct --uncached
+vcfcache annotate -a "$CACHE" -y params.yaml -i sample.bcf -o cached.bcf   --stats-dir st_cached
+vcfcache annotate -a "$CACHE" -y params.yaml -i sample.bcf -o direct.bcf   --stats-dir st_direct --uncached
 
+# Bash: a failed read must not look like a matching checksum.
+set -o pipefail
 bcftools view -H cached.bcf | md5sum
 bcftools view -H direct.bcf | md5sum
 ```
 
-`--uncached` runs the cache's own recipe on every record, so it is exactly the direct run. The two
-checksums agree when the annotator gives the same answer for a variant in every run.
+Check that both commands succeed. Matching hashes indicate identical rendered records,
+**not** identical headers. Also check sample names and the definitions of new INFO tags
+(`bcftools view -h`). Compare to your usual standalone command when adapting a pipeline:
+`--uncached` runs the stored recipe with the supplied parameters on all records. For tuned
+fastVEP benchmarking use the standard 65 kb sources for the direct run.
 
 ## If they differ
 
@@ -37,4 +42,5 @@ vcfcache compare st_cached/sample_vcstats st_direct/sample_vcstats
 ```
 
 `vcfcache compare` reports both runs' timings, variant counts and settings side by side. Run both with
-`--statistics full` to compare output hashes as well.
+`--statistics full` for first/last record hashes. Add `--md5-all` for all records.
+These extra scans are unnecessary when using the external checksums above.

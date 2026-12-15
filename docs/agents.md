@@ -10,15 +10,22 @@
 
 - The user has a sorted, indexed GRCh38 VCF/BCF with `chr` contigs and Ensembl VEP 116.3 → use the
   public cache (sequence A).
+- For fastVEP 0.5.0 core use the [fastVEP quick start](get-started/fastvep.md).
 - The user has another annotator, version or set of options → build a cache (sequence B).
-- Nothing installed yet → `pip install vcfcache`, bcftools ≥ 1.20, then `vcfcache demo` (exit code 0
+- Nothing installed yet → `pip install vcfcache`, bcftools ≥ 1.20, bgzip and tabix, then `vcfcache demo` (exit code 0
   means the installation works).
 
 ## Sequence A: public cache
 
+Use [local parameters](get-started/quickstart.md) and verify versions manually on 0.6.1.
+Never download over an existing cache. Review shell commands before executing a recipe.
+
 ```bash
-vcfcache cache-build --doi 10.5281/zenodo.24494416
-CACHE="${VCFCACHE_DIR:-$HOME/.cache/vcfcache}/caches/gnomad_v4.1_GRCh38_joint_af001/cache/vep116.3_e"
+DEST="${VCFCACHE_DIR:-$HOME/.cache/vcfcache}/vep-116.3"
+if [ ! -e "$DEST" ]; then
+  vcfcache cache-build --doi 10.5281/zenodo.24494416 -o "$DEST"
+fi
+CACHE="$DEST/gnomad_v4.1_GRCh38_joint_af001/cache/vep116.3_e"
 vcfcache annotate --requirements -a "$CACHE" -y params.yaml     # lists the params the recipe needs
 vcfcache annotate -a "$CACHE" -y params.yaml -i in.bcf -o out.bcf --stats-dir stats
 ```
@@ -52,6 +59,6 @@ record), `must_contain_info_tag`, `required_tool_version`, `genome_build`
 - `-a` takes a local cache folder `<root>/cache/<name>`, not a DOI or a Zenodo name; download first
   with `cache-build --doi`.
 - `--requirements` also accepts the cache root; `annotate` itself does not.
-- Input must be sorted and indexed; contig names and genome build must match the cache.
+- Input must be sorted, indexed BCF or BGZF-compressed VCF; contig names and genome build must match the cache.
 - Exit codes: 0 success, 1 error, 2 Zenodo error, 130 interrupted.
 - Small inputs (gene panels) gain little; this is expected, not a failure.

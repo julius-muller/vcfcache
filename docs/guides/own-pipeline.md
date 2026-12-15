@@ -38,7 +38,8 @@ threads: 8
 temp_dir: "/tmp"
 ```
 
-Rules that keep the output identical to a direct run:
+Before building, [check compatibility](compatibility.md). Cache only allele-specific INFO
+annotations, independent of sample, genotype and neighbouring records.
 
 - **Keep every record.** The command may add INFO fields but must not drop, split, merge or reorder
   records; vcfcache stops if the record count changes.
@@ -49,7 +50,9 @@ Rules that keep the output identical to a direct run:
 
 ## 2. Recipes for common annotators
 
-Examples to adapt; check each with `vcfcache annotate --requirements -a <cache>`.
+These are **recipe fragments**. Add `genome_build: "GRCh38"` to each `annotation.yaml`,
+set all referenced parameters and adapt the version command to your tool. Do not reuse
+the VEP version command for another annotator.
 
 === "Ensembl VEP"
 
@@ -66,7 +69,7 @@ Examples to adapt; check each with `vcfcache annotate --requirements -a <cache>`
     required_tool_version: "116.3"
     ```
 
-    This is the recipe of the [public VEP 116.3 cache](../reference/caches.md). Sources go in as
+    This follows the settings of the [public VEP 116.3 cache](../reference/caches.md). Sources go in as
     `--custom` or `--plugin` options inside the command.
 
 === "SnpEff / SnpSift"
@@ -128,9 +131,8 @@ Examples to adapt; check each with `vcfcache annotate --requirements -a <cache>`
 
 === "Anything else"
 
-    Any command works that reads VCF or BCF on stdin or from `${INPUT_BCF}`, writes every record back
-    with its annotation in one INFO tag, and finishes with
-    `${params.bcftools_cmd} view -Ob -W -o ${OUTPUT_BCF}`. Name that tag in
+    Use a command that reads from `${INPUT_BCF}`, preserves every record and adds INFO values. End the pipeline with
+    `${params.bcftools_cmd} view -Ob -W -o ${OUTPUT_BCF}`. Name the primary tag in
     `must_contain_info_tag`.
 
 ## 3. Build the cache
@@ -138,17 +140,27 @@ Examples to adapt; check each with `vcfcache annotate --requirements -a <cache>`
 Choose a blueprint, then annotate it once:
 
 ```bash
-# the gnomAD AF >= 1% sites inside a downloaded public cache ...
-ROOT=~/.cache/vcfcache/caches/gnomad_v4.1_GRCh38_joint_af001
-# ... or your own sites (genotypes and INFO are dropped)
-vcfcache blueprint-init -i sites.bcf -o my_root -y params.yaml && ROOT=my_root
-
-vcfcache cache-build -d $ROOT -n my_vep -a annotation.yaml -y params.yaml
-vcfcache annotate -a $ROOT/cache/my_vep -i sample.bcf -o sample_annotated.bcf
+ROOT=my_root
+vcfcache blueprint-init -i sites.bcf -o "$ROOT" -y params.yaml
 ```
 
-`cache-build` runs your command on every blueprint site, so it takes about as long as annotating
-four whole genomes directly (18.9 M sites). Run it once per recipe; then
+Alternatively, set `ROOT` to an existing blueprint root (the directory containing
+`blueprint/` and `cache/`), or download the [public blueprint](../reference/caches.md)
+into an unused directory instead of creating one:
+
+```bash
+vcfcache blueprint-init --doi 10.5281/zenodo.18190436 -o new_blueprints
+```
+
+Set `ROOT` to the extracted path printed by that command. Then, for either method:
+
+```bash
+
+vcfcache cache-build -d "$ROOT" -n my_vep -a annotation.yaml -y params.yaml
+vcfcache annotate -a "$ROOT/cache/my_vep" -y params.yaml -i sample.bcf -o sample_annotated.bcf
+```
+
+`cache-build` runs your command on every blueprint site, so [measure the build cost](compatibility.md#storage-and-payback) for your recipe. Run it once per recipe; then
 [check the output](verify-output.md) on one sample.
 
 ??? note "Details: what cache-build stores"
