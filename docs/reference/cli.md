@@ -26,8 +26,8 @@ usage: vcfcache blueprint-init [-h] [-v] [-q] [--debug] (-i VCF | --doi DOI) [-o
                                [-n] [-f]
 
 Initialize a blueprint from either a local VCF/BCF file or by downloading from Zenodo. When
-creating from VCF: removes genotypes and INFO fields, splits multiallelic sites. When downloading
-from Zenodo: extracts blueprint to specified directory.
+creating from VCF: removes genotypes and INFO fields. Use --normalize to split multiallelic sites.
+When downloading from Zenodo: extracts blueprint to specified directory.
 
 options:
   -h, --help        show this help message and exit

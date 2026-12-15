@@ -19,19 +19,31 @@ from **4 hours to 19 minutes** with Ensembl VEP and from **47 to 6.8 minutes** w
 [Benchmark](https://julius-muller.github.io/vcfcache/background/performance/): 8–11 annotation sources, 16 cores,
 gnomAD ≥1% blueprint. These are **custom pipelines**, not the downloadable default recipes.
 
-## Try it in seconds
+## Install and try it
 
-With Python ≥3.11, bcftools ≥1.20, bgzip and tabix on your PATH:
+| Choose | Best for | What you need |
+|---|---|---|
+| [PyPI](https://julius-muller.github.io/vcfcache/get-started/install/#pypi) | Existing annotation environment | Python ≥3.11 and bcftools ≥1.20 |
+| [Docker](https://julius-muller.github.io/vcfcache/guides/containers-hpc/#docker) | Trying it without installing dependencies | Docker |
+| [Apptainer](https://julius-muller.github.io/vcfcache/get-started/install/#apptainer) | HPC and Slurm | Apptainer |
+| [Git](https://julius-muller.github.io/vcfcache/get-started/install/#git) | Local changes and development | Git and the PyPI prerequisites |
+
+**Docker** — Python, bcftools, bgzip and tabix are included:
+
+```bash
+docker run --rm ghcr.io/julius-muller/vcfcache:0.6.2 demo
+```
+
+**PyPI** — in a virtual environment, with bgzip and tabix on your PATH for the demo:
 
 ```bash
 pip install vcfcache
 vcfcache demo
 ```
 
-The demo builds a cache and checks cached against direct output on bundled data.
-No annotator or database download needed.
-[Installation and containers](https://julius-muller.github.io/vcfcache/get-started/install/) ·
-[Hands-on tutorial](https://julius-muller.github.io/vcfcache/get-started/tutorial/)
+Both demos compare cached and direct output on bundled data. No annotator or database
+download needed. [Hands-on tutorial](https://julius-muller.github.io/vcfcache/get-started/tutorial/) ·
+[Docker with local files](https://julius-muller.github.io/vcfcache/guides/containers-hpc/#docker)
 
 ## Annotate your samples
 

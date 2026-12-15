@@ -1,58 +1,92 @@
-# Install
+# Choose an installation
 
-!!! abstract "In short"
-    `uv pip install vcfcache` (or `pip install vcfcache`) with Python ≥ 3.11 and `bcftools` ≥ 1.20 on
-    your `PATH`. The demo also uses `bgzip` and `tabix` (HTSlib). The Docker image includes all three.
+**Just trying VCFcache?** Use Docker. **Already run an annotator on this machine?**
+Install from PyPI in that environment. Choose one option below. Each ends with
+`demo`, a complete check using bundled data. Look for
+`SUCCESS: Cached and uncached outputs are identical!`.
 
-=== "pip / uv"
+| Method | Use it for | Included | Install separately |
+|---|---|---|---|
+| [Docker](#docker) | A ready-to-run Linux image | Python, VCFcache, bcftools, bgzip, tabix | Docker |
+| [PyPI](#pypi) | Your existing shell or workflow | VCFcache and Python dependencies | Python ≥3.11 and [command-line tools](#command-line-tools) |
+| [Apptainer](#apptainer) | Clusters without Docker | The same image as Docker | Apptainer |
+| [Git](#git) | Editing or testing source code | Editable checkout with test tools | Git, Python ≥3.11 and [command-line tools](#command-line-tools) |
 
-    ```bash
-    python -m venv .venv
-    source .venv/bin/activate
-    python -m pip install vcfcache     # or: uv pip install vcfcache
-    vcfcache --help
-    ```
+None of these includes VEP, fastVEP or their databases. For real annotation, the command in
+your recipe must be runnable **where VCFcache runs**. A public cache supplies annotations,
+not the software for cache misses.
 
-    vcfcache calls `bcftools` (version 1.20 or newer) for all file work. Install it from your package
-    manager, conda (`conda install -c conda-forge -c bioconda 'bcftools>=1.20' htslib`)
-    or [htslib.org](https://www.htslib.org/). Check `bcftools --version` and
-    `command -v bgzip tabix`. On Debian/Ubuntu the `tabix` package supplies both tools.
-
-=== "Docker"
-
-    ```bash
-    docker pull ghcr.io/julius-muller/vcfcache:latest
-    docker run --rm ghcr.io/julius-muller/vcfcache:latest demo
-    ```
-
-    The image contains vcfcache and bcftools, not an annotator. See
-    [Containers and clusters](../guides/containers-hpc.md) for running your annotator alongside it.
-
-=== "Apptainer"
-
-    ```bash
-    apptainer exec docker://ghcr.io/julius-muller/vcfcache:latest vcfcache demo
-    ```
-
-=== "From source"
-
-    ```bash
-    git clone https://github.com/julius-muller/vcfcache.git
-    cd vcfcache
-    uv venv .venv && source .venv/bin/activate
-    uv pip install -e ".[dev]"
-    python -m pytest tests -q
-    ```
-
-## Check the Python installation
+## Docker
 
 ```bash
+docker run --rm ghcr.io/julius-muller/vcfcache:0.6.2 demo
+```
+
+Docker pulls the [image](https://github.com/julius-muller/vcfcache/pkgs/container/vcfcache)
+on first use. Its entry point is `vcfcache`: pass `demo`, `--help` or `annotate` directly.
+Use the versioned tag for repeatable workflows; `latest` follows stable releases.
+Next: [run on mounted files and keep the output](../guides/containers-hpc.md#docker).
+
+## PyPI
+
+In a Linux shell with the [command-line tools](#command-line-tools) installed:
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install vcfcache==0.6.2
+vcfcache --version
 vcfcache demo
 ```
 
-The demo builds a blueprint and a cache from bundled data, annotates a sample with and without the
-cache and checks that both outputs agree. Look for `SUCCESS: Cached and uncached outputs are identical!`.
-Next, [try the example](tutorial.md) or go to [VEP](quickstart.md) or [fastVEP](fastvep.md).
+Alternatively use `uv pip install vcfcache==0.6.2` inside the environment.
+For optional Parquet export, install `'vcfcache[parquet]==0.6.2'`.
+[View on PyPI](https://pypi.org/project/vcfcache/).
+
+## Apptainer
+
+```bash
+apptainer pull vcfcache-0.6.2.sif docker://ghcr.io/julius-muller/vcfcache:0.6.2
+apptainer exec vcfcache-0.6.2.sif vcfcache demo
+```
+
+Pull once on a node with network access. Reuse the SIF on workers.
+[Mount data and submit a Slurm job](../guides/containers-hpc.md#apptainer-singularity).
+
+## Git
+
+For a reproducible checkout, use the release tag. Omit `--branch v0.6.2` to develop on main.
+
+```bash
+git clone --branch v0.6.2 https://github.com/julius-muller/vcfcache.git
+cd vcfcache
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -e ".[dev]"
+vcfcache demo
+python -m pytest -q
+```
+
+To build the image from this checkout instead of installing Python packages on the host:
+
+```bash
+docker build --target final -f docker/Dockerfile.vcfcache -t vcfcache:local .
+docker run --rm vcfcache:local demo
+```
+
+## Command-line tools
+
+PyPI and Git users need **bcftools ≥1.20**. The demo also uses **bgzip** and **tabix**
+from HTSlib. Install with your package manager or conda
+(`conda install -c conda-forge -c bioconda 'bcftools>=1.20' htslib`).
+On Debian/Ubuntu the `tabix` package supplies both HTSlib commands.
+
+```bash
+bcftools --version
+command -v bgzip tabix
+```
+
+Next: [five-minute tutorial](tutorial.md), [Ensembl VEP](quickstart.md) or [fastVEP](fastvep.md).
 
 ## Use a different bcftools
 

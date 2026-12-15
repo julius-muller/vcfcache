@@ -76,7 +76,7 @@ Review the recipe, resource paths, build and tool version. Without `-y` you are 
 the builder’s snapshot, not verifying your installation.
 
 - **0.6.1:** compare the reported version yourself. A check mark only indicates command success.
-- **Current main:** if a pin and command are configured, inspection with `-y`, cache building
+- **0.6.2:** if a pin and command are configured, inspection with `-y`, cache building
   and annotation fail on a mismatch, failed command or empty output. The command should print
   one version to stdout (e.g. `116.3` or `fastvep 0.5.0`). Empty pins or omitted commands skip
   the automatic comparison. Verify manually in this case.

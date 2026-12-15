@@ -1,32 +1,74 @@
 # Containers and clusters
 
-!!! abstract "In short"
-    The vcfcache image has bcftools but no annotator. Call your annotator through
-    `annotation_tool_cmd` in `params.yaml`, for example as its own container, and mount the cache,
-    the annotator's data and your samples. On a cluster, give vcfcache a whole node or set `threads`
-    to the cores you request.
+[Compare installation options](../get-started/install.md) if you are still choosing.
+The published image includes Python, VCFcache, bcftools, bgzip and tabix. It does **not**
+include an annotator, reference databases or a preloaded cache.
 
 ## Docker
 
-To inspect an installed recipe, set `CACHE` to its absolute path on the host:
+### Run a sample and keep the result
+
+This example uses only Docker and a fresh directory. It builds a cache with the bundled
+bcftools recipe, then annotates the bundled sample. Run the blocks in the same Bash session.
 
 ```bash
-docker run --rm \
-  -v "$CACHE:/recipe:ro" \
-  ghcr.io/julius-muller/vcfcache:latest \
-  list --inspect /recipe
+mkdir vcfcache-example
+cd vcfcache-example
+IMAGE=ghcr.io/julius-muller/vcfcache:0.6.2
+vc() {
+  docker run --rm --user "$(id -u):$(id -g)" \
+    -v "$PWD:/work" -w /work -e VCFCACHE_DIR=/work/downloads \
+    "$IMAGE" "$@"
+}
+vc --version
 ```
 
-The annotator has to be reachable from where vcfcache runs. Two common set-ups:
+The `vc` helper passes arguments to the container's `vcfcache` entry point.
+The current directory appears as `/work`. Files written there survive `--rm`,
+and using the host user ID avoids root-owned results on Linux.
 
-- **vcfcache on the host, annotator in a container**: install vcfcache with pip and set
-    `annotation_tool_cmd: "apptainer exec /images/vep_116.3.sif vep"` (or a `docker run -i ...` call).
-  Give `tool_version_command` the same prefix.
-- **Both in one image**: build your own image `FROM ghcr.io/julius-muller/vcfcache` with the
-  annotator added.
+```bash
+DATA=/app/vcfcache/demo_data
+vc blueprint-init -i "$DATA/demo_bp.bcf" -o sites -y "$DATA/demo_params.yaml"
+vc cache-build -d sites -n demo -a "$DATA/demo_annotation.yaml" -y "$DATA/demo_params.yaml"
+vc annotate -a sites/cache/demo -i "$DATA/demo_sample.vcf.gz" -o result.bcf
+docker run --rm -v "$PWD:/work:ro" --entrypoint bcftools "$IMAGE" index -n /work/result.bcf
+```
 
-Paths in `params.yaml` must be valid where the command runs, and `${AUXILIARY_DIR}` must be writable
-there.
+Expect **7 records**, `result.bcf`, `result.bcf.csi` and `demo_sample_vcstats/` on the host.
+If rerunning, reuse `sites/cache/demo` and choose a new output and `--stats-dir`.
+
+### Download or inspect a public cache
+
+With the same helper, this optional example downloads the **4.8 GB** VEP cache once
+and inspects it. Skip the first command if already downloaded.
+
+```bash
+vc cache-build --doi 10.5281/zenodo.24494416
+CACHE=/work/downloads/caches/gnomad_v4.1_GRCh38_joint_af001/cache/vep116.3_e
+vc list --inspect "$CACHE"
+```
+
+### Where should the annotator run?
+
+- **Already installed on the host?** [Use PyPI](../get-started/install.md#pypi) and run it
+  directly. Host executables are not automatically available inside Docker.
+- **Annotator in its own container?** Run VCFcache on the host and use a wrapper as
+  `annotation_tool_cmd`. The wrapper must pass stdin and stdout through, bind reference and
+  report paths, and use the same image for the version check. For Docker use `-i` without `-t`.
+- **One image for the entire pipeline?** Extend `FROM ghcr.io/julius-muller/vcfcache:0.6.2`
+  with your annotator. Keep the entry point. Set `IMAGE` to your derived image and mount any
+  external data in the helper, for example `-v /data/vep:/data/vep:ro`. Use container paths
+  in `params.yaml`. Keep the working directory writable.
+
+For the last option, with the [VEP parameters](../get-started/quickstart.md#2-configure-ensembl-vep),
+a local indexed sample and the cache above:
+
+```bash
+IMAGE=my-vcfcache-with-vep:116.3
+vc annotate --requirements -a "$CACHE" -y params.yaml
+vc annotate -a "$CACHE" -y params.yaml -i sample.bcf -o sample_annotated.bcf
+```
 
 ## Apptainer / Singularity
 

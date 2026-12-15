@@ -26,7 +26,7 @@ The gnomAD AF ≥ 1% blueprint alone (no annotation) is
 
 - Default: `$VCFCACHE_DIR/caches/<root>`; the base defaults to `~/.cache/vcfcache`.
 - With `-o DIR`: `DIR/<root>` directly, **without** an extra `caches/` level.
-- On current main, a second download can add a new recipe to a shared root only if the
+- In 0.6.2, a second download can add a new recipe to a shared root only if the
   blueprint BCF is byte-identical. Conflicts stop without replacing the existing root.
   `-f` is for rebuilding a **local** recipe; it does not force a download over existing data.
 - Pass the full local `<root>/cache/<name>` directory to `annotate -a`. Review downloaded

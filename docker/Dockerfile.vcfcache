@@ -33,5 +33,8 @@ CMD ["/opt/venv/bin/python", "-m", "pytest", "tests", "-q"]
 
 ########## Final minimal image ##########
 FROM base AS final
+LABEL org.opencontainers.image.source="https://github.com/julius-muller/vcfcache" \
+      org.opencontainers.image.documentation="https://julius-muller.github.io/vcfcache/" \
+      org.opencontainers.image.licenses="GPL-3.0-only"
 ENTRYPOINT ["vcfcache"]
 CMD ["--help"]

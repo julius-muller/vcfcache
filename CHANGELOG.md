@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## 0.6.2 (2026-12-15)
+
+This patch protects local caches during downloads and checks configured annotator versions.
+Existing caches do not need rebuilding solely for this upgrade.
+
+- [Choose PyPI, Docker, Apptainer or Git](https://julius-muller.github.io/vcfcache/get-started/install/)
+- PyPI: `python -m pip install --upgrade vcfcache==0.6.2`
+- Docker: `docker run --rm ghcr.io/julius-muller/vcfcache:0.6.2 demo`
+
 ### Fixed
 - Downloading another Zenodo archive no longer replaces an existing root. A new recipe
   can join an identical blueprint; conflicts require another destination.
@@ -14,10 +23,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and annotation reject mismatches. Inspection without `-y` does not run snapshot commands.
 - Numeric INFO tags now work for hit detection and full statistics. Demo failures return
   a nonzero exit code. The CLI explains how to prepare indexed input instead of advertising stdin.
+- `--statistics none` works with private temporary directories. Piping BCF to stdout no
+  longer mixes in status messages about the parameter snapshot.
 
 ### Changed
 - Shorter README and ggplot2 figures, tested offline tutorial, optional public HG002 example,
-  separate VEP and fastVEP quick starts, compatibility and maintenance guidance.
+  separate VEP and fastVEP quick starts, Docker walkthrough and cache maintenance guidance.
 - Documentation moved from `WIKI.md` (and the GitHub Wiki) to a documentation site,
   https://julius-muller.github.io/vcfcache/, built with Zensical from Markdown in `docs/`: get
   started, guides (own pipeline with recipes for VEP, SnpEff, fastVEP and vep-rs, cohort caches,

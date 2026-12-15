@@ -13,7 +13,8 @@ from **4 hours to 19 minutes** with Ensembl VEP and from **47 to 6.8 minutes** w
 
 | I want to… | Start here |
 |---|---|
-| Check my installation | [Install](get-started/install.md) and run `vcfcache demo` |
+| Choose a setup | [Compare Docker, PyPI, Apptainer and Git](get-started/install.md) |
+| Run without installing Python | [Docker demo and mounted files](guides/containers-hpc.md#docker) |
 | Try a complete example without downloading a database | [Five-minute tutorial](get-started/tutorial.md) |
 | Use a ready-made GRCh38 cache | [Ensembl VEP](get-started/quickstart.md) or [fastVEP](get-started/fastvep.md) |
 | Keep my plugins, tracks or custom command | [Build a cache for my pipeline](guides/own-pipeline.md) |

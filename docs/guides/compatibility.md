@@ -43,7 +43,7 @@ VCFcache checks the two declared builds and contig overlap, not the underlying r
 
 The public GRCh38 downloads are **4.8 GB for VEP** and **2.5 GB for fastVEP**. Allow space
 for both the archive and extracted directory at once, plus reference data, output, temporary
-shards and logs. In 0.6.1 the archive goes to the system temporary directory; on current main
+shards and logs. In 0.6.1 the archive goes to the system temporary directory; in 0.6.2
 it is staged under the download destination. Check free space there, in the output directory
 and on scratch. Measure a representative run before multiplying by concurrent jobs.
 

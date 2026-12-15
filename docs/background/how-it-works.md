@@ -35,8 +35,9 @@ number of records changes.
 ## Building a cache
 
 `cache-build` runs the same recipe once on all blueprint sites and stores the result with the recipe
-and the parameters used. Blueprints are biallelic (multiallelic sites are split when the blueprint is
-made), which is why multiallelic sample records are always misses.
+and the parameters used. The public gnomAD blueprints contain split biallelic records.
+For your own sites, use `--normalize` with `blueprint-init` and `blueprint-extend` to split
+multiallelic sites. This option affects the blueprint, not your samples.
 
 ## Why the cost is lower
 
