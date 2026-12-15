@@ -470,7 +470,12 @@ class VCFAnnotator(VCFDatabase):
         self.stats_dir = stats_output_dir
         self.output_annotations = AnnotatedUserOutput(str(stats_output_dir))
         self.output_annotations.validate_label(self.output_annotations.name)
-        self._setup_output(force=force)
+        if self.no_stats:
+            # mkdtemp has already created our private directory. Only user-
+            # supplied destinations need the existing-output checks.
+            self.output_annotations.create_structure()
+        else:
+            self._setup_output(force=force)
         self.output_dir = self.output_annotations.root_dir
 
         self.logger: Logger = setup_logging(

@@ -143,3 +143,34 @@ def test_tutorial(tmp_path, tag, expected):
     counts = stats["variant_counts"]
     assert counts["input_variants"] == counts["total_output"] == 7
     assert counts["missing_variants"] == 6
+    # Piping a BCF must not mix in messages about default parameters. Exercise
+    # real setup/cleanup, not just the no-statistics branch of annotate().
+    streamed = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "vcfcache",
+            "annotate",
+            "-a",
+            "sites/cache/identifiers",
+            "-i",
+            "sample.bcf",
+            "-o",
+            "-",
+            "--statistics",
+            "none",
+        ],
+        cwd=run,
+        env=dict(
+            env, TMPDIR=str(tmp_path), EXAMPLE_REFERENCE=str(run / "reference.bcf")
+        ),
+        capture_output=True,
+        check=True,
+        timeout=30,
+    )
+    assert streamed.stdout.startswith(b"\x1f\x8b")
+    assert (
+        subprocess.check_output(["bcftools", "view", "-H", "-"], input=streamed.stdout)
+        == (run / "direct.records").read_bytes()
+    )
+    assert not list(tmp_path.glob("vcfcache_stats_*"))
