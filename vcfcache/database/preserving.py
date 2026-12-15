@@ -1123,7 +1123,10 @@ def run(manager, cache=None):
                         rows = shard_rows(shards[number], scans)
                     bed.write_text("".join(f"{row}\n" for row in rows))
                     regions[number] = f"-R {quoted(bed)} --regions-overlap 0 "
-                miss = f'INFO/{HIT}!=1 || INFO/{tag}=""' if marked else f'INFO/{tag}=""'
+                # The VCF missing sentinel works for numeric as well as string INFO.
+                miss = f'INFO/{tag}="."'
+                if marked:
+                    miss = f"INFO/{HIT}!=1 || {miss}"
 
                 def leg(chosen, origin, out):
                     """One reader of the lookup's records; drops the marker."""

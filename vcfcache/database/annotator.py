@@ -8,6 +8,8 @@ user VCF files using the annotated database.
 """
 
 import hashlib
+import logging
+import os
 import shutil
 import subprocess
 import sys
@@ -28,6 +30,17 @@ import yaml
 from vcfcache.database.base import VCFDatabase
 from vcfcache.database.outputs import AnnotatedCacheOutput, AnnotatedUserOutput
 from vcfcache.utils.logging import setup_logging
+from vcfcache.utils.validation import check_tool_version
+
+
+def _check_recipe_version(recipe: Path, params: Path) -> None:
+    """Check before creating or replacing a cache or statistics directory."""
+    annotation = yaml.safe_load(recipe.read_text()) or {}
+    settings = yaml.safe_load(os.path.expandvars(params.read_text())) or {}
+    status = check_tool_version(
+        annotation.get("required_tool_version"), settings.get("tool_version_command")
+    )
+    logging.getLogger(__name__).info("Annotation tool: %s", status)
 
 
 class DatabaseAnnotator(VCFDatabase):
@@ -100,6 +113,14 @@ class DatabaseAnnotator(VCFDatabase):
 
         # Only setup cache if not read-only mode
         if not read_only:
+            _check_recipe_version(
+                Path(anno_config_file).expanduser(),
+                (
+                    Path(params_file).expanduser()
+                    if params_file
+                    else self.workflow_dir / "init.yaml"
+                ),
+            )
             self._setup_annotation_cache(force)
         self.output_dir = self.cached_annotations.annotation_dir
 
@@ -429,6 +450,14 @@ class VCFAnnotator(VCFDatabase):
             raise ValueError("--no-stats cannot be used together with --stats-dir.")
 
         input_stats_name = f"{self._input_basename()}_vcstats"
+        _check_recipe_version(
+            self.annotation_db_path / "annotation.yaml",
+            (
+                Path(params_file).expanduser()
+                if params_file
+                else self.annotation_db_path / "params.snapshot.yaml"
+            ),
+        )
         if self.no_stats:
             stats_output_dir = Path(
                 tempfile.mkdtemp(prefix="vcfcache_stats_")
@@ -474,7 +503,8 @@ class VCFAnnotator(VCFDatabase):
             ), f"Workflow annotation params file not found: {wfi}, required if no yaml provided!"
             shutil.copyfile(wfi, self.params_file)
             print(
-                f"Using default params from cache: {wfi.relative_to(wfi.parent.parent.parent)}"
+                f"Using default params from cache: {wfi.relative_to(wfi.parent.parent.parent)}",
+                file=sys.stderr,
             )
         assert (
             self.params_file.exists()
@@ -594,7 +624,8 @@ class VCFAnnotator(VCFDatabase):
             ):  # we dont want to remove a random dir....
                 if force:
                     print(
-                        f"Output directory already exists, removing: {self.output_annotations.root_dir}"
+                        f"Output directory already exists, removing: {self.output_annotations.root_dir}",
+                        file=sys.stderr,
                     )
                     shutil.rmtree(self.output_annotations.root_dir)
                 else:
@@ -668,6 +699,11 @@ class VCFAnnotator(VCFDatabase):
             )
 
         if not index_file.exists():
+            if extension == ".vcf":
+                raise FileNotFoundError(
+                    "Plain VCF cannot be indexed. Convert to a sorted BCF first: "
+                    "bcftools sort -Ob -o sample.bcf input.vcf && bcftools index sample.bcf"
+                )
             raise FileNotFoundError(
                 f"Index file for '{input_vcf_path}' not found: '{index_file}' (vcfcache uses .csi indices for BCF-compatible operations)"
             )
@@ -1045,7 +1081,7 @@ class VCFAnnotator(VCFDatabase):
                     str(self.bcftools_path),
                     "query",
                     "-i",
-                    f'INFO/{tag}!=""',
+                    f'INFO/{tag}!="."',
                     "-f",
                     r"\n",
                     str(bcf_path),

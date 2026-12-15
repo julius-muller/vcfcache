@@ -432,7 +432,7 @@ def test_count_annotated_variants_streams_newline_only_query(monkeypatch):
         "/fake/bcftools",
         "query",
         "-i",
-        'INFO/CSQ!=""',
+        'INFO/CSQ!="."',
         "-f",
         r"\n",
         "sample.bcf",

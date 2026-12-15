@@ -25,9 +25,8 @@ annotation_cmd: |
 # The pipeline verifies this tag exists to ensure annotation was successful
 must_contain_info_tag: MOCK_ANNO
 
-# required_tool_version: Version marker for the annotation tool
-# Used to verify tool version matches expectations
-required_tool_version: "1.22+htslib-1.22"
+# This synthetic recipe runs on every supported version of bcftools.
+required_tool_version: ""
 
 # genome_build: Genome build label that must match params.yaml
 genome_build: "GRCh38"

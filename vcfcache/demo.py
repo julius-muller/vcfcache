@@ -16,7 +16,7 @@ For comparing existing annotation runs (e.g., cached vs uncached), use the
 `vcfcache compare` command instead.
 
 Usage:
-    vcfcache demo --smoke-test [--debug] [--quiet]
+    vcfcache demo [--debug] [--quiet]
 
 Or from Python:
     from vcfcache.demo import run_smoke_test
@@ -230,6 +230,13 @@ def run_smoke_test(keep_files=False, quiet=False):
         print_section("VCFcache Complete Workflow Smoke Test")
 
     # Get demo data directory
+    missing = [name for name in ("bgzip", "tabix") if not shutil.which(name)]
+    if missing:
+        print(
+            f"Install the HTSlib tools for the demo: {', '.join(missing)}",
+            file=sys.stderr,
+        )
+        return 1
     demo_data = get_demo_data_dir()
 
     if not demo_data.exists():
@@ -405,7 +412,8 @@ def run_smoke_test(keep_files=False, quiet=False):
         if result.returncode == 0 and "##INFO=<ID=CSQ," in result.stdout:
             print("✓ Annotation tag CSQ present in cache")
         else:
-            print("⚠ Warning: CSQ not found in cache header")
+            print("Demo failed: CSQ not found in cache header", file=sys.stderr)
+            return 1
 
         # Show detailed timing for this step
         cache_log = cache_dir / "cache" / "demo_cache" / "workflow.log"
@@ -419,7 +427,7 @@ def run_smoke_test(keep_files=False, quiet=False):
         print_step(4, "annotate - Use cache to annotate a sample VCF")
 
         output_bcf = temp_dir / "demo_sample_vc.bcf"
-        stats_out_dir = stats_dir / f"{output_bcf.name}_vcstats"
+        stats_out_dir = stats_dir / "cached" / "demo_sample_vcstats"
         cmd = [
             sys.executable,
             "-m",
@@ -432,7 +440,7 @@ def run_smoke_test(keep_files=False, quiet=False):
             "--output",
             str(output_bcf),
             "--stats-dir",
-            str(stats_dir),
+            str(stats_out_dir.parent),
             "-y",
             str(params_file),
             "--force",
@@ -464,6 +472,9 @@ def run_smoke_test(keep_files=False, quiet=False):
         result = subprocess.run(header_cmd, capture_output=True, text=True)
         if result.returncode == 0 and "##INFO=<ID=CSQ," in result.stdout:
             print("✓ Annotation tag CSQ present in output")
+        else:
+            print("Demo failed: CSQ not found in output header", file=sys.stderr)
+            return 1
 
         # Show detailed timing for this step
         output_log = stats_out_dir / "workflow.log"
@@ -478,7 +489,7 @@ def run_smoke_test(keep_files=False, quiet=False):
 
         # Run uncached annotation for comparison
         output_bcf_uncached = temp_dir / "demo_sample_uncached_vc.bcf"
-        stats_out_uncached = stats_dir / f"{output_bcf_uncached.name}_vcstats"
+        stats_out_uncached = stats_dir / "direct" / "demo_sample_vcstats"
         cmd_uncached = [
             sys.executable,
             "-m",
@@ -491,7 +502,7 @@ def run_smoke_test(keep_files=False, quiet=False):
             "--output",
             str(output_bcf_uncached),
             "--stats-dir",
-            str(stats_dir),
+            str(stats_out_uncached.parent),
             "-y",
             str(params_file),
             "--uncached",  # Force full annotation without cache
@@ -518,22 +529,12 @@ def run_smoke_test(keep_files=False, quiet=False):
         )
 
         # Compute MD5 of BCF bodies (without headers)
-        def compute_bcf_body_md5(bcf_path, filter_annotated=False, tag="CSQ"):
-            """Compute MD5 of BCF body without header."""
-            if filter_annotated:
-                # Filter to annotated variants only
-                result = subprocess.run(
-                    ["bcftools", "view", "-H", "-i", f'INFO/{tag}!=""', str(bcf_path)],
-                    capture_output=True,
-                    text=True,
-                )
-            else:
-                result = subprocess.run(
-                    ["bcftools", "view", "-H", str(bcf_path)],
-                    capture_output=True,
-                    text=True,
-                )
-            return hashlib.md5(result.stdout.encode()).hexdigest()
+        def compute_bcf_body_md5(bcf_path):
+            """Fail on unreadable output instead of hashing an empty pipe."""
+            records = subprocess.check_output(["bcftools", "view", "-H", str(bcf_path)])
+            if not records:
+                raise ValueError(f"No demo records in {bcf_path}")
+            return hashlib.md5(records).hexdigest()
 
         print("\nComputing MD5 checksums (body only, excluding headers)...")
         cached_md5 = compute_bcf_body_md5(output_bcf)
@@ -545,21 +546,10 @@ def run_smoke_test(keep_files=False, quiet=False):
         if cached_md5 == uncached_md5:
             print("\n✓ SUCCESS: Cached and uncached outputs are identical!")
         else:
-            print("\n⚠ WARNING: Cached and uncached outputs differ (MD5 mismatch)")
-            print(
-                "This may indicate a problem with the caching logic, OR it may be due to"
-            )
-            print(
-                "non-deterministic behavior in the annotation tool itself (e.g., VEP ≥113)."
-            )
-            print("See: https://github.com/Ensembl/ensembl-vep/issues/1959")
-            print(
-                "\nRecommendation: Verify annotations semantically (same variants have same CSQ tags)"
-            )
-            print("rather than relying solely on MD5 checksums for validation.")
-            # Don't fail the test - this is a known issue with some annotation tools
-            print("\n✓ Demo completed (with MD5 warning)")
-            return 0
+            # The bundled bcftools recipe is deterministic. A disagreement is
+            # a failed installation check, not an upstream VEP exception.
+            print("Demo failed: cached and direct records differ.", file=sys.stderr)
+            return 1
 
         # ====================================================================
         # Summary

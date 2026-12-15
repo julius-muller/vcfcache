@@ -116,8 +116,8 @@ options:
   -a, --annotation_db DIR
                         Path to specific annotation cache directory (e.g.,
                         cache_root/cache/vep_gnomad). Use --list to see available caches.
-  -i, --vcf VCF         Input VCF/BCF file to annotate (required unless using --list or
-                        --requirements). Use '-' to read from stdin.
+  -i, --vcf VCF         Sorted, indexed BCF or BGZF-compressed VCF (.vcf.gz). Required unless
+                        using --list or --requirements. No stdin.
   -o, --output, --output-file FILE
                         Output BCF file (required unless using --list or --requirements). Use '-'
                         or 'stdout' to stream to stdout. If no extension is provided, '.bcf' is
@@ -148,7 +148,7 @@ options:
   -p, --parquet         (optional) Also convert output to Parquet format for DuckDB access
                         (default: False)
   -r, --requirements    (optional) Show cache requirements (tool, versions, genome build) and the
-                        stored annotation command, then exit.
+                        stored annotation command. Use -y for local settings and a version check.
   --list                (optional) List available annotation caches in the specified directory.
                         Incomplete caches are marked.
 ```
@@ -177,9 +177,8 @@ options:
   --local [PATH]       (optional) List locally available items instead of querying Zenodo.
                        Optionally specify a custom path (default: VCFCACHE_DIR or
                        ~/.cache/vcfcache).
-  --inspect PATH       (optional) Inspect a specific local cache and print requirements (same
-                       output as `vcfcache annotate --requirements`). Accepts a filesystem path or
-                       a name under VCFCACHE_DIR/{caches,blueprints}.
+  --inspect PATH       (optional) Inspect a local cache or blueprint and print stored settings.
+                       Accepts a filesystem path or a name under VCFCACHE_DIR/{caches,blueprints}.
 ```
 
 ## `vcfcache push`

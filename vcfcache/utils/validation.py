@@ -21,6 +21,41 @@ import pysam
 MIN_BCFTOOLS_VERSION = "1.20"
 
 
+def check_tool_version(required, command) -> str:
+    """Compare a recipe pin to a local version command, never by substring."""
+    expected = str(required or "").strip()
+    if not expected:
+        return "not checked (recipe has no version pin)"
+    if not command:
+        return "not checked (no tool_version_command; verify manually)"
+    try:
+        result = subprocess.run(
+            ["bash", "-o", "pipefail", "-c", command],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError("tool_version_command timed out after 60 seconds") from exc
+    actual = result.stdout.strip()
+    if result.returncode or not actual:
+        raise ValueError(
+            f"tool_version_command failed or printed no version (expected {expected}). "
+            "Check your local params.yaml."
+        )
+    # Accept a tool name before the version, e.g. 'fastvep 0.5.0'.
+    if actual not in (expected, "v" + expected) and not (
+        len(actual.split()) == 2 and actual.split()[1] in (expected, "v" + expected)
+    ):
+        raise ValueError(
+            f"Annotation tool version mismatch: expected {expected}, got {actual[:200]!r}. "
+            "Use the matching version or rebuild the cache. "
+            "Configure tool_version_command to print only the version."
+        )
+    return f"{expected} (matched)"
+
+
 def check_duplicate_md5(db_info: dict, new_md5: str) -> bool:
     """Check if a file with the same MD5 was already added."""
     try:

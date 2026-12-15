@@ -7,7 +7,7 @@ This script manages a database of genetic variants in BCF/VCF format,
 providing functionality to initialize, add to, and annotate variant databases.
 
 Key features:
-- Supports BCF/VCF format (uncompressed/compressed)
+- Supports indexed BCF and BGZF-compressed VCF
 - Requires pre-indexed input files (CSI/TBI index)
   -> This ensures input is properly sorted and valid
 - Maintains database integrity through MD5 checksums
@@ -24,6 +24,8 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
+from contextlib import contextmanager
 from importlib.metadata import version as pkg_version
 from pathlib import Path
 
@@ -38,10 +40,17 @@ from vcfcache.integrations.zenodo import (
     download_doi,
     search_zenodo_records,
 )
-from vcfcache.utils.archive import extract_cache, tar_cache_subset
+from vcfcache.utils.archive import extract_cache, install_download, tar_cache_subset
 from vcfcache.utils.logging import log_command, setup_logging
 from vcfcache.utils.paths import get_project_root
-from vcfcache.utils.validation import check_bcftools_installed
+from vcfcache.utils.schemas import ParamsYAMLSchema
+from vcfcache.utils.validation import (
+    MIN_BCFTOOLS_VERSION,
+    check_bcftools_installed,
+    check_bcftools_version,
+    check_tool_version,
+    compare_versions,
+)
 
 # Ensure VCFCACHE_ROOT is set (used by packaged resources/recipes)
 os.environ.setdefault("VCFCACHE_ROOT", str(get_project_root()))
@@ -121,6 +130,16 @@ def _show_detailed_timings(workflow_log: Path) -> None:
         print(f"    {'Total':30s}: {total_str:>10s}")
 
 
+@contextmanager
+def _download_archive(doi: str, base: Path, sandbox: bool):
+    """Keep extraction isolated on the destination filesystem, including on failure."""
+    base.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=base, prefix=".vcfcache-") as work:
+        archive = Path(work) / "download.tar.gz"
+        download_doi(doi, archive, sandbox=sandbox)
+        yield extract_cache(archive, Path(work) / "contents")
+
+
 def _print_annotation_command(
     path_hint: Path, params_override: Path | None = None
 ) -> None:
@@ -173,8 +192,13 @@ def _print_annotation_command(
     params = {}
     params_snapshot = cache_dir / "params.snapshot.yaml"
     params_path = params_override if params_override else params_snapshot
+    if params_override and not params_override.is_file():
+        raise FileNotFoundError(f"Parameters file not found: {params_override}")
     if params_path and params_path.exists():
-        params = yaml.safe_load(params_path.read_text()) or {}
+        raw = params_path.read_text()
+        params = (
+            yaml.safe_load(os.path.expandvars(raw) if params_override else raw) or {}
+        )
 
     # Try new format (annotation_cmd) first, then fall back to old format (annotation_tool_cmd)
     command = anno.get("annotation_cmd") or anno.get("annotation_tool_cmd")
@@ -224,6 +248,11 @@ def _print_annotation_command(
         print("  (none)")
 
     print("\n" + _hdr("Params evaluation"))
+    errors = []
+    if params_override:
+        valid, reason = ParamsYAMLSchema.validate(params, params_override)
+        if not valid:
+            errors.append(reason)
     if params_path and params_path.exists():
         if params_override is None:
             print(f"  params.yaml: {params_path} (from cache snapshot; no -y provided)")
@@ -243,42 +272,41 @@ def _print_annotation_command(
                 cur = cur[part]
             if cur is None:
                 print(f"  {key}: {_bad('<missing>')}")
+                if params_override:
+                    errors.append(f"Missing parameter: {key}")
             else:
                 print(f"  {key}: {cur}")
     else:
         print("  (no params required)")
 
     print("\n" + _hdr("Tool checks"))
-    bcftools_cmd = params.get("bcftools_cmd") or "bcftools"
+    # Inspection alone must not execute commands from a downloaded snapshot.
+    bcftools_cmd = (
+        params.get("bcftools_cmd") if params_override else None
+    ) or "bcftools"
     try:
-        res = subprocess.run(
-            [str(bcftools_cmd), "--version-only"], capture_output=True, text=True
-        )
-        if res.returncode == 0:
-            print(f"  bcftools: {res.stdout.strip()}  {_ok('✓')}")
-        else:
-            print(f"  bcftools: ERROR ({res.stderr.strip() or 'failed'})  {_bad('✗')}")
+        installed = check_bcftools_version(str(bcftools_cmd))
+        if compare_versions(installed, MIN_BCFTOOLS_VERSION) < 0:
+            raise ValueError(f"{installed} is older than {MIN_BCFTOOLS_VERSION}")
+        print(f"  bcftools: {installed}  {_ok('✓')}")
     except Exception as exc:
         print(f"  bcftools: ERROR ({exc})  {_bad('✗')}")
+        errors.append(str(exc))
 
-    tool_version_cmd = params.get("tool_version_command")
-    if tool_version_cmd:
-        try:
-            res = subprocess.run(
-                tool_version_cmd, shell=True, capture_output=True, text=True
+    if params_override:
+        if anno.get("genome_build") != params.get("genome_build"):
+            errors.append(
+                "Genome build mismatch between params.yaml and annotation.yaml"
             )
-            if res.returncode == 0:
-                print(f"  annotation tool: {res.stdout.strip()}  {_ok('✓')}")
-            else:
-                print(
-                    f"  annotation tool: ERROR ({res.stderr.strip() or 'failed'})  {_bad('✗')}"
-                )
-        except Exception as exc:
-            print(f"  annotation tool: ERROR ({exc})  {_bad('✗')}")
+        try:
+            status = check_tool_version(
+                anno.get("required_tool_version"), params.get("tool_version_command")
+            )
+            print(f"  annotation tool: {status}")
+        except ValueError as exc:
+            errors.append(str(exc))
     else:
-        print(
-            f"  annotation tool: {_bad('no tool_version_command provided')}  {_bad('✗')}"
-        )
+        print("  annotation tool: not checked (supply -y params.yaml for local checks)")
 
     print("\n" + _hdr("Cache contigs (bcftools index -s)"))
     cache_bcf = cache_dir / "vcfcache_annotated.bcf"
@@ -303,10 +331,13 @@ def _print_annotation_command(
                     print("  (no contigs reported)")
             else:
                 print(f"  ERROR ({res.stderr.strip() or 'failed'})")
+                errors.append("Cannot read the cache index")
         except Exception as exc:
             print(f"  ERROR ({exc})")
+            errors.append(str(exc))
     else:
         print("  (vcfcache_annotated.bcf not found)")
+        errors.append("vcfcache_annotated.bcf not found")
 
     def _substitute_params(text: str, params_map: dict) -> str:
         def _replace(match: re.Match) -> str:
@@ -324,6 +355,8 @@ def _print_annotation_command(
     substituted = _substitute_params(command, params)
     print("\n" + _hdr("Annotation command (with params substituted)"))
     print(substituted)
+    if errors and params_override:
+        raise ValueError("; ".join(errors))
 
 
 def _find_cache_dir(path_hint: Path) -> Path:
@@ -659,8 +692,8 @@ def main() -> None:
         required=False,
         metavar="VCF",
         help=(
-            "Input VCF/BCF file to annotate (required unless using --list or --requirements). "
-            "Use '-' to read from stdin."
+            "Sorted, indexed BCF or BGZF-compressed VCF (.vcf.gz). "
+            "Required unless using --list or --requirements. No stdin."
         ),
     )
     vcf_parser.add_argument(
@@ -763,7 +796,7 @@ def main() -> None:
         default=False,
         help=(
             "(optional) Show cache requirements (tool, versions, genome build) "
-            "and the stored annotation command, then exit."
+            "and the stored annotation command. Use -y for local settings and a version check."
         ),
     )
     vcf_parser.add_argument(
@@ -815,8 +848,7 @@ def main() -> None:
         "--inspect",
         metavar="PATH",
         help=(
-            "(optional) Inspect a specific local cache and print requirements "
-            "(same output as `vcfcache annotate --requirements`). "
+            "(optional) Inspect a local cache or blueprint and print stored settings. "
             "Accepts a filesystem path or a name under VCFCACHE_DIR/{caches,blueprints}."
         ),
     )
@@ -943,6 +975,10 @@ def main() -> None:
             parser.error(
                 "annotate command requires -i/--vcf and -o/--output unless --requirements is used"
             )
+        if args.i == "-":
+            parser.error(
+                "stdin is not supported. Prepare an indexed file first: bcftools sort -Ob -o sample.bcf - && bcftools index sample.bcf"
+            )
         if args.statistics == "none" and args.stats_dir:
             parser.error("--statistics none/--no-stats cannot be used with --stats-dir")
         if args.md5_all and args.statistics != "full":
@@ -955,8 +991,6 @@ def main() -> None:
     # Check bcftools once early (skip for pure manifest ops)
     bcftools_path = None
     if not (show_command_only or list_only or args.command in ["list", "push"]):
-        from vcfcache.utils.validation import MIN_BCFTOOLS_VERSION
-
         logger.debug(f"Minimum required bcftools version: {MIN_BCFTOOLS_VERSION}")
         bcftools_path = check_bcftools_installed()
 
@@ -977,22 +1011,9 @@ def main() -> None:
                     output_dir = Path(args.output).expanduser().resolve()
                 output_dir.mkdir(parents=True, exist_ok=True)
 
-                # Download to temporary tarball
-                import tempfile
-
-                with tempfile.NamedTemporaryFile(suffix=".tar.gz", delete=False) as tmp:
-                    tar_path = Path(tmp.name)
-
-                # Use sandbox if --debug is provided
-                download_doi(args.doi, tar_path, sandbox=args.debug)
-                logger.info(f"Downloaded to: {tar_path}")
-
-                # Extract
-                extracted = extract_cache(tar_path, output_dir)
-                logger.info(f"Blueprint extracted to: {extracted}")
-
-                # Clean up tarball
-                tar_path.unlink()
+                with _download_archive(args.doi, output_dir, args.debug) as extracted:
+                    installed = install_download(extracted, output_dir)
+                logger.info(f"Blueprint extracted to: {installed}")
 
             else:
                 # Create blueprint from VCF
@@ -1038,127 +1059,36 @@ def main() -> None:
                 _show_detailed_timings(workflow_log)
 
         elif args.command == "cache-build":
-            # Helper to detect if directory is blueprint or cache
-            def is_blueprint(directory: Path) -> bool:
-                """Return True if directory is a blueprint, False if cache.
-
-                A cache has both blueprint/ and cache/ with annotation subdirectories.
-                A blueprint has only blueprint/ (cache/ is empty or absent).
-                """
-                blueprint_marker = directory / "blueprint" / "vcfcache.bcf"
-                cache_dir = directory / "cache"
-
-                has_blueprint = blueprint_marker.exists()
-                has_cache = (
-                    cache_dir.exists()
-                    and cache_dir.is_dir()
-                    and any(cache_dir.iterdir())
-                )
-
-                # If has both blueprint and cache → it's an annotated cache
-                if has_blueprint and has_cache:
-                    return False
-
-                # If has only blueprint → it's a blueprint
-                if has_blueprint:
-                    return True
-
-                # If has only cache → it's a cache
-                if has_cache:
-                    return False
-
-                # If neither, assume blueprint (for error messaging)
-                return True
-
-            # Handle source: local directory or Zenodo DOI
-
             if args.doi:
-                zenodo_env = "sandbox" if args.debug else "production"
-                logger.info(f"Downloading from Zenodo ({zenodo_env}) DOI: {args.doi}")
-
-                # Download to appropriate cache directory
-                import tempfile
-
-                with tempfile.NamedTemporaryFile(suffix=".tar.gz", delete=False) as tmp:
-                    tar_path = Path(tmp.name)
-
-                download_doi(args.doi, tar_path, sandbox=args.debug)
-
-                # Determine cache root (CLI flag > env var > default)
-                if getattr(args, "output", None):
-                    cache_base = Path(args.output).expanduser()
-                    logger.info(f"Using download output directory: {cache_base}")
-                    store_subdirs = False
-                else:
-                    vcfcache_root = os.environ.get("VCFCACHE_DIR")
-                    if vcfcache_root:
-                        cache_base = Path(vcfcache_root)
-                        logger.info(f"Using VCFCACHE_DIR: {cache_base}")
-                    else:
-                        cache_base = Path.home() / ".cache/vcfcache"
-                    store_subdirs = True
-
-                # Extract to temporary location to detect type
-                temp_extract = cache_base / "temp"
-                temp_extract.mkdir(parents=True, exist_ok=True)
-                extracted_dir = extract_cache(tar_path, temp_extract)
-                tar_path.unlink()
-
-                # Detect if blueprint or cache
-                if is_blueprint(extracted_dir):
-                    logger.info(f"Downloaded blueprint: {extracted_dir}")
-
-                    # Blueprint: requires -a and -n
-                    if not args.anno_config:
+                base = Path(
+                    args.output or os.environ.get("VCFCACHE_DIR", "~/.cache/vcfcache")
+                ).expanduser()
+                with _download_archive(args.doi, base, args.debug) as extracted:
+                    recipes = extracted / "cache"
+                    is_prebuilt_cache = recipes.is_dir() and any(recipes.iterdir())
+                    if is_prebuilt_cache and args.anno_config:
                         raise ValueError(
-                            "DOI points to a blueprint. -a/--anno-config is required to build cache."
+                            "A pre-built cache does not take -a/--anno-config."
                         )
-                    if not args.name:
+                    if not is_prebuilt_cache and not (args.anno_config and args.name):
                         raise ValueError(
-                            "DOI points to a blueprint. -n/--name is required to name the cache."
+                            "A blueprint DOI requires -a/--anno-config and -n/--name."
                         )
-
-                    # Move to blueprints cache
-                    blueprint_store = (
-                        cache_base / "blueprints" if store_subdirs else cache_base
+                    store = (
+                        base
+                        if args.output
+                        else base / ("caches" if is_prebuilt_cache else "blueprints")
                     )
-                    blueprint_store.mkdir(parents=True, exist_ok=True)
-                    final_dir = blueprint_store / extracted_dir.name
-                    if final_dir.exists():
-                        import shutil
-
-                        shutil.rmtree(final_dir)
-                    extracted_dir.rename(final_dir)
-                    temp_extract.rmdir()
-
-                    db_path = final_dir
-                    is_prebuilt_cache = False
-                else:
-                    logger.info(f"Downloaded pre-built cache: {extracted_dir}")
-
-                    # Pre-built cache: forbid -a
-                    if args.anno_config:
-                        raise ValueError(
-                            "DOI points to a pre-built cache. -a/--anno-config must not be provided. "
-                            "The cache is already annotated and ready to use."
-                        )
-
-                    # Move to caches directory
-                    cache_store = cache_base / "caches" if store_subdirs else cache_base
-                    cache_store.mkdir(parents=True, exist_ok=True)
-                    final_dir = cache_store / extracted_dir.name
-                    if final_dir.exists():
-                        import shutil
-
-                        shutil.rmtree(final_dir)
-                    extracted_dir.rename(final_dir)
-                    temp_extract.rmdir()
-
-                    logger.info(f"Pre-built cache ready at: {final_dir}")
-                    logger.info(
-                        f"Use with: vcfcache annotate -a {final_dir} -i sample.vcf -o sample_vc.bcf [--stats-dir output/]"
+                    db_path = install_download(
+                        extracted, store, allow_recipe=is_prebuilt_cache
                     )
-                    is_prebuilt_cache = True
+                    logger.info(f"Installed download at: {db_path}")
+                    if is_prebuilt_cache:
+                        for recipe in sorted((db_path / "cache").iterdir()):
+                            if (recipe / "annotation.yaml").is_file():
+                                logger.info(
+                                    f"Inspect: vcfcache annotate --requirements -a {recipe}"
+                                )
             else:
                 # Local blueprint/cache directory
                 if not args.name:

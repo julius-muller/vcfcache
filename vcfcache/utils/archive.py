@@ -8,6 +8,7 @@ It's intentionally light-weight (tarfile + hashlib) so it works in both
 local and container environments without extra deps.
 """
 
+import filecmp
 import hashlib
 import tarfile
 from pathlib import Path
@@ -115,6 +116,43 @@ def extract_cache(tar_path: Path, dest_dir: Path) -> Path:
         members = [m for m in tf.getmembers() if m.name and not m.name.endswith("/")]
         top = Path(members[0].name).parts[0] if members else ""
     return dest_dir / top
+
+
+def install_download(source: Path, store: Path, *, allow_recipe: bool = False) -> Path:
+    """Publish a staged download without replacing an existing blueprint or cache."""
+    store.mkdir(parents=True, exist_ok=True)
+    target = store / source.name
+    conflict = FileExistsError(
+        f"Cannot install over {target}. Existing files were kept. "
+        "Reuse your local copy or download to a separate directory with -o."
+    )
+    if source.is_symlink() or not source.is_dir():
+        raise ValueError("Expected a directory at the root of the archive")
+    if not target.exists() and not target.is_symlink():
+        return source.rename(target)
+
+    # Published recipes may share one blueprint. Move only a single new recipe,
+    # never the root metadata or an existing recipe, even when -f was supplied.
+    if not allow_recipe or target.is_symlink() or not target.is_dir():
+        raise conflict
+    for root in (source, target):
+        if (root / "blueprint").is_symlink() or (root / "cache").is_symlink():
+            raise conflict
+    sites = Path("blueprint/vcfcache.bcf")
+    if not all((root / sites).is_file() for root in (source, target)):
+        raise conflict
+    recipes = list((source / "cache").iterdir())
+    if len(recipes) != 1 or not recipes[0].is_dir() or recipes[0].is_symlink():
+        raise conflict
+    recipe = recipes[0]
+    destination = target / "cache" / recipe.name
+    if destination.exists() or destination.is_symlink():
+        raise conflict
+    if not filecmp.cmp(source / sites, target / sites, shallow=False):
+        raise conflict
+    destination.parent.mkdir(exist_ok=True)
+    recipe.rename(destination)
+    return target
 
 
 def file_md5(path: Path, chunk: int = 1 << 20) -> str:
