@@ -4,6 +4,13 @@ Use the GRCh38 cache built with **fastVEP 0.5.0** for consequences and HGVS (`--
 You need [VCFcache](install.md) and fastVEP 0.5.0 with the matching GRCh38 transcript cache, FASTA and FASTA index.
 The download contains annotations, not the annotator or its reference data.
 
+!!! note "Newer fastVEP versions"
+    This cache reproduces the published benchmark and needs fastVEP 0.5.0. For a newer version,
+    [build your own](../guides/own-pipeline.md) from the
+    [public blueprint](../reference/caches.md): leave out `--sa-dir` for core annotation and set
+    `required_tool_version` to your version. Annotating the 18.9 M sites took about 5 minutes
+    in our benchmark.
+
 Start with a sorted, indexed GRCh38 `sample.bcf` or `.vcf.gz` using `chr1`-style contigs.
 [Prepare a file](../guides/compatibility.md#prepare-input) or [try 193 public HG002 records](tutorial.md#optional-a-public-human-sample).
 

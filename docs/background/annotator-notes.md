@@ -3,8 +3,9 @@
 !!! abstract "In short"
     vcfcache never edits an annotation. If an annotator does not give the same answer for a variant in
     every run, a cached and a direct run can differ in that field, just as two of the annotator's own
-    runs can. These are the cases we found in Ensembl VEP 116.3 and SnpEff 5.4c; everything else was
-    identical in every one of our cached runs.
+    runs can. INFO tags can also be listed in a different order. These are the cases we found in
+    Ensembl VEP 116.3, SnpEff 5.4c and fastVEP 0.5.0; everything else was identical in every one of
+    our cached runs.
 
 ## Ensembl VEP: `HGNC_ID`
 
@@ -28,6 +29,12 @@ values are the same; compare them as sets.
 `SnpSift annotate` writes a source's tags in the order of that source's records, while the cached
 hits carry the tags in header order. The tags and values are the same; only their order within the
 INFO column differs.
+
+## fastVEP: INFO tag order
+
+With several sources, cached and direct fastVEP output can list the INFO tags in a different order.
+The tags and values are the same: with the tags sorted, every cached run in our benchmark matched the
+direct run.
 
 ## SnpEff: a transcript warning that depends on record order
 

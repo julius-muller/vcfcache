@@ -31,7 +31,8 @@ diff <(bcftools view -H cached.bcf) <(bcftools view -H direct.bcf) | head
 Some annotators do not give the same answer for a variant every time, for reasons inside the
 annotator: Ensembl VEP's `HGNC_ID` depends on how it buffers variants, its `CLIN_SIG` lists ClinVar
 groups in a random order, and SnpSift orders INFO tags by its source records. The same differences
-appear between two direct runs with different inputs or settings.
+appear between two direct runs with different inputs or settings. With several fastVEP sources,
+cached and direct output can also list the same INFO tags in a different order.
 [Annotator notes](../background/annotator-notes.md) lists what we found and how to compare such
 fields.
 
