@@ -1,0 +1,31 @@
+nextflow_workflow {
+    name "All hits bypass VEP, including its reference and container"
+    script "../main.nf"
+    workflow "VCF_VCFCACHE_VEP"
+
+    test("No VEP installation needed") {
+        when {
+            workflow {
+                """
+                def dir = file(params.data)
+                input[0] = Channel.of(tuple([id:'allhits', recipe:'identifiers'],
+                    dir.resolve('allhits.vcf.gz'), dir.resolve('allhits.vcf.gz.tbi'),
+                    dir.resolve('sites/cache/identifiers')))
+                input[1] = 'GRCh38'
+                input[2] = 'homo_sapiens'
+                input[3] = '116'
+                input[4] = tuple([:], [])
+                input[5] = tuple([:], [])
+                input[6] = []
+                input[7] = tuple([], [])
+                """
+            }
+        }
+        then {
+            assert workflow.success
+            assert workflow.trace.tasks().size() == 2
+            assert workflow.out.vcf[0][0].id == 'allhits'
+            assert path(workflow.out.stats[0][1]).text.contains('"missing_variants": 0')
+        }
+    }
+}

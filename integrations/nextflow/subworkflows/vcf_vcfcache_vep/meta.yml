@@ -1,0 +1,17 @@
+name: vcf_vcfcache_vep
+description: Run the nf-core VEP module only on misses and restore all records.
+keywords: [annotation, vcf, vep, cache]
+components: [vcfcache/lookup, ensemblvep/vep, vcfcache/merge]
+input:
+  - samples: {description: "Channel of [meta with id and recipe, sample, index, VCFcache directory]"}
+  - assembly: {description: Assembly name}
+  - species: {description: Ensembl species}
+  - release: {description: Ensembl cache release}
+  - cache: {description: "Value [meta, offline VEP cache or []]"}
+  - fasta: {description: "Value [meta, FASTA or []]"}
+  - extras: {description: Shared plugin files or empty list}
+  - gtf: {description: "GTF and TBI or [[], []] when using offline cache"}
+output:
+  - vcf: {description: "Channel of [meta, complete VCF.gz, TBI]"}
+  - stats: {description: "Channel of [meta, lookup JSON, merge JSON]"}
+authors: ["@julius-muller"]

@@ -663,6 +663,70 @@ def main() -> None:
         default=False,
         help="(optional) Force overwrite if cache already exists",
     )
+    lookup = subparsers.add_parser(
+        "lookup", help="Export cache misses and portable state for external annotation"
+    )
+    lookup.add_argument(
+        "-a",
+        "--cache",
+        required=True,
+        type=Path,
+        help="Local annotation cache directory",
+    )
+    lookup.add_argument(
+        "-i",
+        "--input",
+        required=True,
+        type=Path,
+        help="Sorted, indexed sample VCF.gz or BCF",
+    )
+    lookup.add_argument(
+        "-o", "--output", required=True, type=Path, help="New lookup directory"
+    )
+    lookup.add_argument(
+        "--format",
+        choices=["vcf.gz", "vcf", "bcf"],
+        default="vcf.gz",
+        help="Misses format (default: vcf.gz with TBI)",
+    )
+    merge = subparsers.add_parser(
+        "merge",
+        help="Validate externally annotated misses and restore the complete sample",
+    )
+    merge.add_argument(
+        "-d", "--lookup", required=True, type=Path, help="Portable lookup directory"
+    )
+    merge.add_argument(
+        "-i",
+        "--input",
+        type=Path,
+        help="Annotated VCF, VCF.gz or BCF (omit only with zero misses)",
+    )
+    merge.add_argument(
+        "-o",
+        "--output",
+        required=True,
+        type=Path,
+        help="New .bcf or .vcf.gz with index and .statistics.json",
+    )
+    merge.add_argument(
+        "--tool-version",
+        help="Caller-reported annotator version to compare with the recipe pin",
+    )
+    for stage in (lookup, merge):
+        stage.add_argument(
+            "--threads", type=int, default=1, help="Worker threads (default: 1)"
+        )
+        stage.add_argument(
+            "-q",
+            "--quiet",
+            dest="verbose",
+            action="store_const",
+            const=0,
+            default=1,
+            help="Only show warnings and errors",
+        )
+
     # Main functionality, apply to user vcf
     vcf_parser = subparsers.add_parser(
         "annotate",
@@ -995,6 +1059,32 @@ def main() -> None:
         bcftools_path = check_bcftools_installed()
 
     try:
+        if args.command in ("lookup", "merge"):
+            from vcfcache.database import split
+
+            if args.threads < 1:
+                parser.error("--threads must be positive")
+            if args.command == "lookup":
+                split.lookup(
+                    args.cache,
+                    args.input,
+                    args.output,
+                    args.format,
+                    args.threads,
+                    bcftools_path,
+                    logger,
+                )
+            else:
+                split.merge(
+                    args.lookup,
+                    args.input,
+                    args.output,
+                    args.tool_version,
+                    args.threads,
+                    bcftools_path,
+                    logger,
+                )
+            return
         if args.command == "blueprint-init":
             if args.doi:
                 # Download blueprint from Zenodo

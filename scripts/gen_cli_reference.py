@@ -20,8 +20,8 @@ INTRO = """# Command line
 !!! abstract "In short"
     `annotate` is the everyday command. `cache-build --doi` downloads a published cache;
     `blueprint-init`, `blueprint-extend` and `cache-build -d` build your own. `list`, `push`, `compare`
-    and `demo` help around them. Every command takes `-v` (more log output), `-q` (less) and `--debug`
-    (keep the work directory).
+    and `demo` help around them. Use [`lookup` and `merge`](../guides/nextflow.md)
+    for an external annotation task. Both accept `-q` for quieter logs.
 
 This page is generated from `vcfcache <command> --help` by `scripts/gen_cli_reference.py`.
 

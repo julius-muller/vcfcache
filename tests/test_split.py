@@ -1,0 +1,133 @@
+"""Split jobs never have to execute, or even install, the external recipe."""
+
+import json
+import logging
+from pathlib import Path
+import shutil
+
+import pytest
+import yaml
+
+from tests.test_input_preserving import HEADER, ROWS, bcf, manager, records
+from vcfcache.database import preserving, split
+
+LOG = logging.getLogger(__name__)
+CSQ = HEADER.replace("MOCK_ANNO", "CSQ").replace(
+    "Test annotation", "Format: Allele|Gene"
+)
+RAW = "".join(line for line in CSQ.splitlines(True) if not line.startswith("##INFO"))
+
+
+def cache(tmp_path, rows, header=HEADER, tag="MOCK_ANNO"):
+    directory = tmp_path / "cache"
+    directory.mkdir()
+    bcf(directory, "vcfcache_annotated", rows, header)
+    (directory / "annotation.yaml").write_text(
+        yaml.safe_dump(
+            dict(
+                annotation_cmd="exit 99",
+                required_tool_version="110",
+                must_contain_info_tag=tag,
+                genome_build="GRCh37",
+            )
+        )
+    )
+    (directory / "params.snapshot.yaml").write_text('tool_version_command: "exit 99"\n')
+    return directory
+
+
+def lookup(directory, source, fmt="vcf.gz"):
+    root = directory.parent / "lookup"
+    split.lookup(directory, source, root, fmt, 2, "bcftools", LOG)
+    return root
+
+
+def merge(root, source=None, suffix="bcf", version="110"):
+    target = root.parent / ("out." + suffix)
+    split.merge(root, source, target, version, 2, "bcftools", LOG)
+    return target
+
+
+@pytest.mark.parametrize("fmt", ["vcf.gz", "bcf", "vcf"])
+def test_split_matches_standalone(tmp_path, monkeypatch, fmt):
+    monkeypatch.setattr(preserving, "MIN_SHARD", 1)
+    monkeypatch.setattr(preserving, "WINDOW_RATIO", 0)
+    monkeypatch.setattr(preserving, "SAMPLE", 1)
+    rows = [ROWS[0].replace("\tC\t", "\tT\t"), *ROWS]
+    source = bcf(tmp_path, "sample", rows)
+    directory = cache(
+        tmp_path, [ROWS[i].replace("\t.\tGT:", "\tMOCK_ANNO=test\tGT:") for i in [0, 5]]
+    )
+    standalone = manager(tmp_path / "standalone", source)
+    standalone.run("annotate", db_bcf=directory / "vcfcache_annotated.bcf")
+    root = lookup(directory, source, fmt)
+    manifest = json.loads((root / "manifest.json").read_text())
+    assert manifest["shards"].count("exposed") >= 1
+    assert len(manifest["shards"]) == 2
+    assert str(tmp_path) not in str(manifest)
+    assert manifest["missing_variants"] == len(rows) - 1
+    misses = root / ("misses." + fmt)
+    if fmt == "vcf":
+        misses = bcf(tmp_path, "copy", records(misses).decode().splitlines())
+    else:
+        assert Path(str(misses) + (".tbi" if fmt == "vcf.gz" else ".csi")).exists()
+    external = manager(tmp_path / "external", misses)
+    external.run("annotate-nocache")
+    source.unlink()
+    shutil.rmtree(directory)
+    relocated = root.rename(tmp_path / "relocated lookup")
+    for item in relocated.rglob("*"):
+        item.chmod(0o555 if item.is_dir() else 0o444)
+    try:
+        for suffix in ["bcf", "vcf.gz"]:
+            target = merge(relocated, external.output_file, suffix)
+            assert records(target) == records(standalone.output_file)
+            assert preserving.count("bcftools", target) == len(rows)
+    finally:
+        for item in relocated.rglob("*"):
+            if item.is_dir():
+                item.chmod(0o755)
+
+
+@pytest.mark.parametrize(
+    "rows", [[], [ROWS[0]], [ROWS[0], ROWS[0].replace("\tC\t", "\tT\t")]]
+)
+def test_zero_misses(tmp_path, rows):
+    directory = cache(
+        tmp_path, [r.replace("\t.\tGT:", "\tCSQ=test\tGT:") for r in rows], CSQ, "CSQ"
+    )
+    root = lookup(directory, bcf(tmp_path, "sample", rows, RAW))
+    out = merge(root, suffix="vcf.gz")
+    assert preserving.count("bcftools", out) == len(rows)
+    assert (
+        split._header(out)["CSQ"]
+        == split._header(directory / "vcfcache_annotated.bcf")["CSQ"]
+    )
+    assert records(out).count(b"CSQ=test") == len(rows)
+
+
+def test_wrong_external_results_and_state(tmp_path):
+    directory = cache(tmp_path, [], CSQ, "CSQ")
+    rows = [ROWS[0], ROWS[0].replace("\tC\t", "\tT\t")]
+    root = lookup(directory, bcf(tmp_path, "sample", rows, RAW))
+    assert "CSQ" not in split._header(root / "misses.vcf.gz")
+    with pytest.raises(ValueError, match="required"):
+        merge(root)
+    with pytest.raises(ValueError, match="version mismatch"):
+        merge(root, version="111")
+    for error, contents, header in [
+        ("INFO/CSQ", rows, RAW),
+        ("INFO/CSQ", rows, CSQ.replace("Allele|Gene", "Gene|Allele")),
+        ("count", rows[:1], CSQ),
+        ("identity", rows[::-1], CSQ),
+        ("identity", rows, CSQ.replace("SAMPLE", "OTHER")),
+        ("identity", [rows[0], rows[1].replace("0/1", "1/1")], CSQ),
+    ]:
+        bcf(tmp_path, "external", contents, header)
+        with pytest.raises(ValueError, match=error):
+            merge(root, tmp_path / "external.vcf")
+        assert not list(tmp_path.glob("out.*"))
+    (root / "state/shard-0/hits.bcf").write_bytes(b"corrupt")
+    with pytest.raises(ValueError, match="integrity"):
+        merge(root, tmp_path / "external.vcf")
+    assert not list(tmp_path.glob("out.*"))

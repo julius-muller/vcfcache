@@ -27,6 +27,7 @@ import threading
 import time
 import zlib
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 
 HIT = "VCFCACHE_INTERNAL_HIT"
@@ -87,7 +88,7 @@ def file_order(bcftools, source):
     return seen
 
 
-def identity(bcftools, path):
+def identity(bcftools, path, *, ordered=False):
     """Hash unchanged columns and all FORMAT data without transferring INFO text.
 
     Visit contigs in name order so different numeric header IDs cannot create
@@ -99,7 +100,7 @@ def identity(bcftools, path):
     )
     contigs = sorted(line.split("\t")[0] for line in index.splitlines() if line)
     command = [bcftools, "query", "-f", IDENTITY]
-    if contigs:
+    if contigs and not ordered:
         command += ["-r", ",".join(region(c) for c in contigs)]
     command.append(str(path))
     # A file-backed stderr avoids a pipe deadlock on malformed inputs.
@@ -899,6 +900,517 @@ def check_recipe(manager, work, recipe_input, annotated, tag, bcftools):
         raise
 
 
+@dataclass
+class Shards:
+    """Files and site flags needed to reconstruct an ordered sample."""
+
+    folders: list[Path]
+    exposed: list
+    shared: list
+    missing: int
+    prepared: list | None = None
+
+
+def partition(bcftools, threads, work, source, cache, total, tag, logger, manager=None):
+    """Route records once. Only standalone annotation can start a recipe early."""
+    from vcfcache.database.workflow_manager import BcftoolsCommand
+
+    tool = shlex.quote(bcftools)
+
+    def command(text, folder=work):
+        return BcftoolsCommand(text, logger, folder).run()
+
+    def quoted(path):
+        return shlex.quote(str(path))
+
+    headers = [
+        subprocess.check_output([bcftools, "view", "-h", str(path)], text=True)
+        for path in (source, cache)
+    ]
+    for path, header in zip((source, cache), headers, strict=True):
+        if f"##INFO=<ID={HIT}," in header:
+            raise ValueError(f"Reserved INFO/{HIT} already exists in {path}")
+    # An input that already declares the tag may carry annotation the
+    # cache did not supply; only then must hits be marked explicitly.
+    # Otherwise an empty tag identifies a miss, which saves the marker
+    # and its removal on every record. A VCF record that carries the
+    # tag without a header line cannot slip through as a hit: the
+    # lookup's bcftools annotate stops at undeclared INFO tags.
+    marked = f"##INFO=<ID={tag}," in headers[0]
+    windowed = bool(total) and count(bcftools, cache) > WINDOW_RATIO * total
+    # One parallel pass over the input's keys places equal-record cuts
+    # and finds duplicate positions and, for small inputs, windows.
+    parts = max(1, min(int(SHARDS_PER_THREAD * threads), -(-total // MIN_SHARD)))
+    plan_start = time.monotonic()
+    # Large inputs are cut from the index alone, in file order, and
+    # each shard's duplicate scan runs beside its cache lookup. Small
+    # inputs need their windows first, so they are scanned up front.
+    stats_ = index_stats(bcftools, source)
+    refs = read_index(bcftools, source, stats_) if total else None
+    header = contig_order(bcftools, source, stats_)
+    # File order, from the index; from the records when it cannot be
+    # read (header order may differ from file order).
+    if refs:
+        order = [r[0] for r in refs]
+    elif total and len(header) > 1:
+        order = file_order(bcftools, source)
+    else:
+        order = header
+    span = order == header
+    scans = None
+    if refs and not windowed and parts > 1:
+        shards = plan_from_index(refs, parts, span)
+        planning = "index"
+    else:
+        with ThreadPoolExecutor(max_workers=threads) as pool:
+            scans = dict(
+                zip(
+                    order,
+                    pool.map(
+                        lambda c: scan_contig(bcftools, source, c, windowed),
+                        order,
+                    ),
+                    strict=True,
+                )
+            )
+        if sum(s["records"] for s in scans.values()) != total:
+            raise RuntimeError("Key scan read a different number of records")
+        shards = plan_ranges(order, scans, parts, span)
+        planning = "scan"
+    logger.info(
+        f"Planned {len(shards)} shard(s) from the {planning} in "
+        f"{time.monotonic() - plan_start:.3f}s"
+    )
+    # Shards share the cores; a lone shard gets all of them.
+    shard_threads = max(1, threads // max(1, len(shards)))
+    folders = []
+    for number in range(max(1, len(shards))):
+        folder = work / f"shard-{number}"
+        folder.mkdir(exist_ok=True)
+        folders.append(folder)
+    # Positions with duplicate keys, per shard; see scan_contig.
+    duplicates: list = (
+        [shard_duplicates(shard, scans) for shard in shards]
+        if scans is not None
+        else [[] for _ in shards]
+    ) or [[]]
+    # Positions that hold more than one record, and of those the ones
+    # with a miss: bcftools writes the records of a position that
+    # match an annotation file before those that do not, so a hit and
+    # a miss sharing a position could change places. Such positions
+    # are rebuilt from the input's own records; see merge.
+    shared: list = (
+        [shard_duplicates(shard, scans, "shared") for shard in shards]
+        if scans is not None
+        else [[] for _ in shards]
+    ) or [[]]
+    exposed: list = [[] for _ in folders]
+    scanned = [0] * len(folders)
+    mark = f"-m +{HIT} " if marked else ""
+    strip = f"-x INFO/{HIT} " if marked else ""
+    annotated = work / "recipe.bcf"
+    # A recipe that streams its input starts now: it loads its own
+    # data while the cache lookup runs, then reads each shard's misses
+    # from a pipe as soon as that shard and those before it are done.
+    stream = (
+        manager is not None
+        and bool(shards)
+        and streamable(manager.nfa_config_content["annotation_cmd"])
+    )
+    ready = [threading.Event() for _ in folders]
+    failed = threading.Event()
+    feed_errors: list = []
+    started = None
+    fifo = work / "misses.fifo"
+
+    def feed():
+        """Write every shard's misses, in order, into the recipe's pipe."""
+        try:
+            descriptor = None
+            while descriptor is None:
+                try:
+                    descriptor = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
+                except OSError as error:
+                    if error.errno != errno.ENXIO:
+                        raise
+                    if started["process"].poll() is not None or failed.is_set():
+                        return
+                    time.sleep(0.02)
+            os.set_blocking(descriptor, True)
+            with os.fdopen(descriptor, "wb") as pipe:
+                for number, folder in enumerate(folders):
+                    ready[number].wait()
+                    if failed.is_set():
+                        return
+                    subprocess.run(
+                        [bcftools, "view", "--no-version"]
+                        + (["-H"] if number else [])
+                        + [str(folder / "misses.bcf")],
+                        stdout=pipe,
+                        check=True,
+                    )
+        except BaseException as error:  # reported after the lookup
+            feed_errors.append(error)
+
+    if stream:
+        fifo.unlink(missing_ok=True)
+        os.mkfifo(fifo)
+        started = start_recipe(manager, work, fifo, annotated)
+        feeder = threading.Thread(target=feed, daemon=True)
+        feeder.start()
+
+    def lookup(number):
+        """Overlay exact cache hits on one shard; signal its misses."""
+        try:
+            select(number)
+            # Queued behind the lookups still waiting for a core.
+            prepared[number] = pool.submit(prepare, number)
+        except BaseException:
+            failed.set()
+            raise
+        finally:
+            ready[number].set()
+
+    def prepare(number):
+        """Write what merge needs that the recipe does not produce."""
+        folder = folders[number]
+        if not exposed[number]:
+            return
+        at = "-R exposed.tsv --regions-overlap 0 "
+        used = "-T ^duplicates.tsv " if duplicates[number] else ""
+        command(
+            f"{tool} view --no-version -T ^exposed.tsv near.bcf "
+            "-o rest.bcf -Ob -W && "
+            f"{tool} view --no-version {at}{quoted(source)} "
+            "-o own.bcf -Ob -W && "
+            f"{tool} view --no-version {at}{used}near.bcf "
+            "-o cached.bcf -Ob -W",
+            folder,
+        )
+
+    def select(number):
+        """Overlay exact cache hits on one shard and select its misses."""
+        folder = folders[number]
+        selection = ""
+        if shards:
+            bed = folder / "regions.bed"
+            if scans is None:
+                rows = [f"{c}\t{a - 1}\t{b}" for c, a, b in shards[number]]
+            else:
+                rows = shard_rows(shards[number], scans)
+            bed.write_text("".join(f"{row}\n" for row in rows))
+            selection = f"-R {quoted(bed)} --regions-overlap 0 "
+        # The VCF missing sentinel works for numeric as well as string INFO.
+        miss = f'INFO/{tag}="."'
+        if marked:
+            miss = f"INFO/{HIT}!=1 || {miss}"
+
+        def leg(chosen, origin, out):
+            """One reader of the lookup's records; drops the marker."""
+            if marked:
+                return (
+                    f"{tool} view --no-version {chosen} {origin} -Ou | "
+                    f"{tool} annotate --no-version {strip}-o {out}"
+                )
+            return f"{tool} view --no-version {chosen} {origin} -o {out}"
+
+        # Positions with more than one record are kept apart from the
+        # other hits: which of them hold a miss is known only later.
+        if scans is None and shards:
+            query = shlex.join(
+                [bcftools, "query", "-f", KEY, "-R", str(bed)]
+                + ["--regions-overlap", "0", str(source)]
+            )
+            awk = shlex.join(
+                ["awk", "-F", "\t", "-v", f"sample={UNBOUNDED}"]
+                + ["-v", f"window={WINDOW}", "-v", "windowed=0", SCAN]
+            )
+            duplicates[number], shared[number], scanned[number] = parse_scan(
+                subprocess.run(
+                    ["bash", "-c", f"set -o pipefail; {query} | {awk}"],
+                    check=True,
+                    capture_output=True,
+                ).stdout
+            )
+        near = bool(shared[number])
+        if near:
+            (folder / "shared.tsv").write_text(
+                "".join(f"{row}\n" for row in shared[number])
+            )
+        pipes = "m.fifo n.fifo" if near else "m.fifo"
+        # Exact compares allele SETS, not ALT order. Route every
+        # multiallelic record to the recipe rather than reusing
+        # allele-indexed annotation values. The lookup is read once,
+        # by one reader for the misses and one or two for the hits.
+        missed = leg(f"-i '{miss}'", "m.fifo", "misses.bcf -Ob")
+        beside = leg(f"-T shared.tsv -e '{miss}'", "n.fifo", "near.bcf -Ob -W")
+        alone = leg(
+            f"{'-T ^shared.tsv ' if near else ''}-e '{miss}'",
+            "-",
+            f"hits.bcf -Ob{HITS_LEVEL} -W --threads {shard_threads}",
+        )
+        command(
+            f"rm -f {pipes} && mkfifo {pipes}\n"
+            f"{{ {missed}; }} & M=$!\n"
+            + (f"{{ {beside}; }} & N=$!\n" if near else "")
+            + f"{tool} annotate --no-version {selection}--pair-logic exact "
+            f"-i 'N_ALT=1' -k {mark}-a {quoted(cache)} "
+            f"{quoted(source)} -c INFO -Ou | tee {pipes} | {alone}\n"
+            "wait $M" + ("; wait $N" if near else "") + f"\nrm -f {pipes}",
+            folder,
+        )
+        # With duplicates, the misses elsewhere and every record at a
+        # duplicate position (taken from the input, never from the
+        # lookup) are merged by position.
+        if duplicates[number]:
+            dups = folder / "duplicates.tsv"
+            dups.write_text("".join(f"{row}\n" for row in duplicates[number]))
+            command(
+                "mv misses.bcf missed.bcf && "
+                f"{tool} view --no-version -T ^{quoted(dups)} missed.bcf "
+                "-o elsewhere.bcf -Ob -W && "
+                f"{tool} view --no-version -R {quoted(dups)} --regions-overlap 0 "
+                f"{quoted(source)} -o duplicated.bcf -Ob -W --threads 1 && "
+                f"{tool} concat --no-version -a elsewhere.bcf duplicated.bcf "
+                "-o misses.bcf -Ob --threads 1",
+                folder,
+            )
+        if shared[number]:
+            missed = set(
+                subprocess.check_output(
+                    [bcftools, "query", "-f", "%CHROM\t%POS\n"]
+                    + [str(folder / "misses.bcf")],
+                    text=True,
+                ).splitlines()
+            )
+            exposed[number] = [r for r in shared[number] if r in missed]
+        if exposed[number]:
+            (folder / "exposed.tsv").write_text(
+                "".join(f"{row}\n" for row in exposed[number])
+            )
+
+    logger.info(
+        f"Step 1/4: Exact biallelic cache overlay in {len(folders)} shard(s), "
+        f"cache access by {'windows' if windowed else 'contigs'}; input unchanged"
+    )
+    prepared: list = [None] * len(folders)
+    pool = ThreadPoolExecutor(max_workers=threads)
+
+    def abort():
+        """Release the feeder and stop an early-started recipe."""
+        failed.set()
+        for event in ready:
+            event.set()
+        if started and started["process"].poll() is None:
+            stop_recipe(manager, work, started)
+
+    try:
+        list(pool.map(lookup, range(len(folders))))
+    except BaseException:
+        failed.set()
+        pool.shutdown(wait=True, cancel_futures=True)
+        abort()
+        raise
+    # Merge inputs are still being prepared; merge waits for each.
+    pool.shutdown(wait=False)
+    recipe_input = work / "misses.bcf"
+    try:
+        if scans is None and shards and sum(scanned) != total:
+            raise RuntimeError("Shard key scans read a different number of records")
+        sites = sum(len(d) for d in duplicates)
+        if sites:
+            logger.warning(
+                f"Duplicate variant keys at {sites} position(s): every record "
+                "there is annotated by the recipe"
+            )
+        logger.info("Step 2/4: Select actual misses, not pre-existing tags")
+        parts = " ".join(quoted(folder / "misses.bcf") for folder in folders)
+        command(
+            f"{tool} concat --no-version --naive {parts} -o {quoted(recipe_input)} && "
+            f"{tool} index -f {quoted(recipe_input)}"
+        )
+        missing = count(bcftools, recipe_input)
+    except BaseException:
+        abort()
+        raise
+
+    layout = Shards(folders, exposed, shared, missing, prepared)
+    stats = {
+        "shards": len(folders),
+        "duplicate_sites": sites,
+        "recipe_streamed": stream,
+        "planning": planning if shards else None,
+        "exposed_sites": sum(len(e) for e in exposed),
+        "cache_access": "windows" if windowed else "contigs",
+        "hit_marker": marked,
+    }
+
+    if manager is None:
+        for future in prepared:
+            future.result()
+        return layout, stats
+
+    # Finish the streaming recipe or run it on the combined misses.
+    if started:
+        logger.info(f"Step 3/4: Annotating {missing} unchanged records (started early)")
+        feeder.join()
+        status = finish_recipe(manager, work, started)
+        fifo.unlink(missing_ok=True)
+        if feed_errors:
+            raise RuntimeError(
+                f"Streaming misses to the recipe failed: {feed_errors[0]}"
+            )
+        if missing and status:
+            raise subprocess.CalledProcessError(status, started["recipe"])
+    elif missing:
+        logger.info(f"Step 3/4: Annotating {missing} unchanged records")
+        run_recipe(manager, work, command, recipe_input, annotated)
+
+    return layout, stats
+
+
+def merge_shards(
+    layout,
+    bcftools,
+    threads,
+    work,
+    staged,
+    logger,
+    level=1,
+    *,
+    checker=None,
+    checked=None,
+):
+    """Reassemble either a live lookup or read-only shards from a split job."""
+    from vcfcache.database.workflow_manager import BcftoolsCommand
+
+    tool = shlex.quote(bcftools)
+
+    def command(text, folder=work):
+        return BcftoolsCommand(text, logger, folder).run()
+
+    def quoted(path):
+        return shlex.quote(str(path))
+
+    folders, exposed, shared = layout.folders, layout.exposed, layout.shared
+    annotated = work / "recipe.bcf"
+    missing = layout.missing
+    shard_threads = max(1, threads // len(folders))
+    logger.info("Step 4/4: Overlay annotations; retain every record")
+
+    parsed: list = [None] * len(folders)
+    dictionaries: list = [None] * len(folders)
+
+    def merge(number):
+        """Merge one shard's hits and recipe results by position.
+
+        Hits, recipe results and exposed positions never share a
+        position, so every position is read from one file and keeps
+        that file's record order. Every record at an exposed position
+        is taken from the input, in input order, and annotated from a
+        file that holds all of them (cache hits and recipe results),
+        so none changes place. A hit at a duplicate position is not
+        used: the recipe annotated every record there.
+        """
+        folder = folders[number]
+        if layout.prepared is not None:
+            layout.prepared[number].result()
+        selection = (
+            "-R regions.bed --regions-overlap 0 "
+            if (folder / "regions.bed").exists()
+            else ""
+        )
+        files = ["hits.bcf"]
+        skip = "-T ^exposed.tsv " if exposed[number] else ""
+        if exposed[number]:
+            files.append("rest.bcf")
+        elif shared[number]:
+            files.append("near.bcf")
+        if missing:
+            command(
+                f"{tool} view --no-version {selection}{skip}"
+                f"{quoted(annotated)} -o slice.bcf -Ob0 -W",
+                folder,
+            )
+            files.append("slice.bcf")
+        if exposed[number]:
+            at = "-R exposed.tsv --regions-overlap 0 "
+            command(
+                f"{tool} view --no-version {at}{quoted(annotated)} "
+                "-o fresh.bcf -Ob -W && "
+                f"{tool} concat --no-version -a cached.bcf fresh.bcf "
+                "-o both.bcf -Ob -W && "
+                f"{tool} annotate --no-version --pair-logic exact -a both.bcf "
+                "-c INFO own.bcf -o exposed.bcf -Ob -W",
+                folder,
+            )
+            files.append("exposed.bcf")
+        if len(files) > 1:
+            command(
+                f"{tool} concat --no-version -a {' '.join(files)} "
+                f"-o final.bcf -Ob{level} -W --threads {shard_threads}",
+                folder,
+            )
+        else:
+            command(
+                f"{tool} view --no-version hits.bcf -o final.bcf "
+                f"-Ob{level} -W --threads {shard_threads}",
+                folder,
+            )
+        dictionaries[number] = dictionary(bcftools, folder / "final.bcf")
+        # Read while other shards still run; gathering then only joins.
+        try:
+            parsed[number] = Csi(folders[number] / "final.bcf.csi")
+        except INDEX_ERRORS:
+            parsed[number] = None
+
+    try:
+        with ThreadPoolExecutor(max_workers=threads) as pool:
+            list(pool.map(merge, range(len(folders))))
+    finally:
+        # A recipe that altered records explains a failed merge best.
+        if checker is not None:
+            checker.shutdown(wait=True)
+        if checked:
+            checked.result()
+    # Gather by BGZF block copy: shards are coordinate-disjoint and in
+    # file order, so nothing is decoded or recompressed here. Their
+    # indexes, written while each shard was compressed, are joined too.
+    gather_start = time.monotonic()
+    # Copied blocks are decoded with the first shard's header, so
+    # every shard must number its contigs and tags the same way.
+    uniform = len(set(dictionaries)) == 1
+    joined = False
+    if uniform:
+        try:
+            joined = gather(
+                [folder / "final.bcf" for folder in folders],
+                staged,
+                threads,
+                parsed,
+            )
+        except INDEX_ERRORS as error:
+            logger.warning(f"Joining shard indexes failed ({error}); indexing")
+    else:
+        logger.warning("Shard headers differ; recoding the shards")
+    if joined:
+        result = subprocess.CompletedProcess(["gather"], 0)
+    else:
+        parts = " ".join(quoted(folder / "final.bcf") for folder in folders)
+        how = "--naive " if uniform else f"-Ob{level} --threads {threads} "
+        result = command(
+            f"{tool} concat --no-version {how}{parts} -o {quoted(staged)} && "
+            f"{tool} index -f --threads {threads} {quoted(staged)}"
+        )
+    logger.info(
+        f"Gathered {len(folders)} shard(s) "
+        f"{'with joined indexes' if joined else 'and indexed the output'} "
+        f"in {time.monotonic() - gather_start:.3f}s"
+    )
+
+    return result, joined
+
+
 def run(manager, cache=None):
     """Run the recipe once, on the full input or the union of cache misses."""
     from vcfcache.database.workflow_manager import BcftoolsCommand
@@ -912,7 +1424,6 @@ def run(manager, cache=None):
     level = getattr(manager, "output_level", 1)
     if level not in range(10):
         raise ValueError("Output compression level must be between 0 and 9")
-    tool = shlex.quote(bcftools)
     source = Path(manager.input_file)
     requested_output = manager._resolve_output_bcf(source.stem)
     if requested_output != "-":
@@ -926,9 +1437,6 @@ def run(manager, cache=None):
 
     def command(text, folder=work):
         return BcftoolsCommand(text, manager.logger, folder).run()
-
-    def quoted(path):
-        return shlex.quote(str(path))
 
     # Stage on the destination filesystem so failed validation leaves an old
     # deliverable untouched. The original input is never opened for writing.
@@ -946,461 +1454,40 @@ def run(manager, cache=None):
             result = run_recipe(manager, work, command, source, staged)
             check_recipe(manager, work, source, staged, tag, bcftools)
         else:
-            headers = [
-                subprocess.check_output([bcftools, "view", "-h", str(path)], text=True)
-                for path in (source, cache)
-            ]
-            for path, header in zip((source, cache), headers, strict=True):
-                if f"##INFO=<ID={HIT}," in header:
-                    raise ValueError(f"Reserved INFO/{HIT} already exists in {path}")
-            # An input that already declares the tag may carry annotation the
-            # cache did not supply; only then must hits be marked explicitly.
-            # Otherwise an empty tag identifies a miss, which saves the marker
-            # and its removal on every record. A VCF record that carries the
-            # tag without a header line cannot slip through as a hit: the
-            # lookup's bcftools annotate stops at undeclared INFO tags.
-            marked = f"##INFO=<ID={tag}," in headers[0]
-            windowed = bool(total) and count(bcftools, cache) > WINDOW_RATIO * total
-            # One parallel pass over the input's keys places equal-record cuts
-            # and finds duplicate positions and, for small inputs, windows.
-            parts = max(
-                1, min(int(SHARDS_PER_THREAD * threads), -(-total // MIN_SHARD))
+            layout, stats = partition(
+                bcftools,
+                threads,
+                work,
+                source,
+                cache,
+                total,
+                tag,
+                manager.logger,
+                manager,
             )
-            plan_start = time.monotonic()
-            # Large inputs are cut from the index alone, in file order, and
-            # each shard's duplicate scan runs beside its cache lookup. Small
-            # inputs need their windows first, so they are scanned up front.
-            stats_ = index_stats(bcftools, source)
-            refs = read_index(bcftools, source, stats_) if total else None
-            header = contig_order(bcftools, source, stats_)
-            # File order, from the index; from the records when it cannot be
-            # read (header order may differ from file order).
-            if refs:
-                order = [r[0] for r in refs]
-            elif total and len(header) > 1:
-                order = file_order(bcftools, source)
-            else:
-                order = header
-            span = order == header
-            scans = None
-            if refs and not windowed and parts > 1:
-                shards = plan_from_index(refs, parts, span)
-                planning = "index"
-            else:
-                with ThreadPoolExecutor(max_workers=threads) as pool:
-                    scans = dict(
-                        zip(
-                            order,
-                            pool.map(
-                                lambda c: scan_contig(bcftools, source, c, windowed),
-                                order,
-                            ),
-                            strict=True,
-                        )
-                    )
-                if sum(s["records"] for s in scans.values()) != total:
-                    raise RuntimeError("Key scan read a different number of records")
-                shards = plan_ranges(order, scans, parts, span)
-                planning = "scan"
-            manager.logger.info(
-                f"Planned {len(shards)} shard(s) from the {planning} in "
-                f"{time.monotonic() - plan_start:.3f}s"
-            )
-            # Shards share the cores; a lone shard gets all of them.
-            shard_threads = max(1, threads // max(1, len(shards)))
-            folders = []
-            for number in range(max(1, len(shards))):
-                folder = work / f"shard-{number}"
-                folder.mkdir(exist_ok=True)
-                folders.append(folder)
-            regions = [""] * len(folders)
-            # Positions with duplicate keys, per shard; see scan_contig.
-            duplicates: list = (
-                [shard_duplicates(shard, scans) for shard in shards]
-                if scans is not None
-                else [[] for _ in shards]
-            ) or [[]]
-            # Positions that hold more than one record, and of those the ones
-            # with a miss: bcftools writes the records of a position that
-            # match an annotation file before those that do not, so a hit and
-            # a miss sharing a position could change places. Such positions
-            # are rebuilt from the input's own records; see merge.
-            shared: list = (
-                [shard_duplicates(shard, scans, "shared") for shard in shards]
-                if scans is not None
-                else [[] for _ in shards]
-            ) or [[]]
-            exposed: list = [[] for _ in folders]
-            scanned = [0] * len(folders)
-            mark = f"-m +{HIT} " if marked else ""
-            strip = f"-x INFO/{HIT} " if marked else ""
-            annotated = work / "recipe.bcf"
-            # A recipe that streams its input starts now: it loads its own
-            # data while the cache lookup runs, then reads each shard's misses
-            # from a pipe as soon as that shard and those before it are done.
-            stream = bool(shards) and streamable(
-                manager.nfa_config_content["annotation_cmd"]
-            )
-            ready = [threading.Event() for _ in folders]
-            failed = threading.Event()
-            feed_errors: list = []
-            started = None
-            fifo = work / "misses.fifo"
-
-            def feed():
-                """Write every shard's misses, in order, into the recipe's pipe."""
-                try:
-                    descriptor = None
-                    while descriptor is None:
-                        try:
-                            descriptor = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
-                        except OSError as error:
-                            if error.errno != errno.ENXIO:
-                                raise
-                            if started["process"].poll() is not None or failed.is_set():
-                                return
-                            time.sleep(0.02)
-                    os.set_blocking(descriptor, True)
-                    with os.fdopen(descriptor, "wb") as pipe:
-                        for number, folder in enumerate(folders):
-                            ready[number].wait()
-                            if failed.is_set():
-                                return
-                            subprocess.run(
-                                [bcftools, "view", "--no-version"]
-                                + (["-H"] if number else [])
-                                + [str(folder / "misses.bcf")],
-                                stdout=pipe,
-                                check=True,
-                            )
-                except BaseException as error:  # reported after the lookup
-                    feed_errors.append(error)
-
-            if stream:
-                fifo.unlink(missing_ok=True)
-                os.mkfifo(fifo)
-                started = start_recipe(manager, work, fifo, annotated)
-                feeder = threading.Thread(target=feed, daemon=True)
-                feeder.start()
-
-            def lookup(number):
-                """Overlay exact cache hits on one shard; signal its misses."""
-                try:
-                    select(number)
-                    # Queued behind the lookups still waiting for a core.
-                    prepared[number] = pool.submit(prepare, number)
-                except BaseException:
-                    failed.set()
-                    raise
-                finally:
-                    ready[number].set()
-
-            def prepare(number):
-                """Write what merge needs that the recipe does not produce."""
-                folder = folders[number]
-                if not exposed[number]:
-                    return
-                at = "-R exposed.tsv --regions-overlap 0 "
-                used = "-T ^duplicates.tsv " if duplicates[number] else ""
-                command(
-                    f"{tool} view --no-version -T ^exposed.tsv near.bcf "
-                    "-o rest.bcf -Ob -W && "
-                    f"{tool} view --no-version {at}{quoted(source)} "
-                    "-o own.bcf -Ob -W && "
-                    f"{tool} view --no-version {at}{used}near.bcf "
-                    "-o cached.bcf -Ob -W",
-                    folder,
-                )
-
-            def select(number):
-                """Overlay exact cache hits on one shard and select its misses."""
-                folder = folders[number]
-                if shards:
-                    bed = folder / "regions.bed"
-                    if scans is None:
-                        rows = [f"{c}\t{a - 1}\t{b}" for c, a, b in shards[number]]
-                    else:
-                        rows = shard_rows(shards[number], scans)
-                    bed.write_text("".join(f"{row}\n" for row in rows))
-                    regions[number] = f"-R {quoted(bed)} --regions-overlap 0 "
-                # The VCF missing sentinel works for numeric as well as string INFO.
-                miss = f'INFO/{tag}="."'
-                if marked:
-                    miss = f"INFO/{HIT}!=1 || {miss}"
-
-                def leg(chosen, origin, out):
-                    """One reader of the lookup's records; drops the marker."""
-                    if marked:
-                        return (
-                            f"{tool} view --no-version {chosen} {origin} -Ou | "
-                            f"{tool} annotate --no-version {strip}-o {out}"
-                        )
-                    return f"{tool} view --no-version {chosen} {origin} -o {out}"
-
-                # Positions with more than one record are kept apart from the
-                # other hits: which of them hold a miss is known only later.
-                if scans is None and shards:
-                    query = shlex.join(
-                        [bcftools, "query", "-f", KEY, "-R", str(bed)]
-                        + ["--regions-overlap", "0", str(source)]
-                    )
-                    awk = shlex.join(
-                        ["awk", "-F", "\t", "-v", f"sample={UNBOUNDED}"]
-                        + ["-v", f"window={WINDOW}", "-v", "windowed=0", SCAN]
-                    )
-                    duplicates[number], shared[number], scanned[number] = parse_scan(
-                        subprocess.run(
-                            ["bash", "-c", f"set -o pipefail; {query} | {awk}"],
-                            check=True,
-                            capture_output=True,
-                        ).stdout
-                    )
-                near = bool(shared[number])
-                if near:
-                    (folder / "shared.tsv").write_text(
-                        "".join(f"{row}\n" for row in shared[number])
-                    )
-                pipes = "m.fifo n.fifo" if near else "m.fifo"
-                # Exact compares allele SETS, not ALT order. Route every
-                # multiallelic record to the recipe rather than reusing
-                # allele-indexed annotation values. The lookup is read once,
-                # by one reader for the misses and one or two for the hits.
-                missed = leg(f"-i '{miss}'", "m.fifo", "misses.bcf -Ob")
-                beside = leg(f"-T shared.tsv -e '{miss}'", "n.fifo", "near.bcf -Ob -W")
-                alone = leg(
-                    f"{'-T ^shared.tsv ' if near else ''}-e '{miss}'",
-                    "-",
-                    f"hits.bcf -Ob{HITS_LEVEL} -W --threads {shard_threads}",
-                )
-                command(
-                    f"rm -f {pipes} && mkfifo {pipes}\n"
-                    f"{{ {missed}; }} & M=$!\n"
-                    + (f"{{ {beside}; }} & N=$!\n" if near else "")
-                    + f"{tool} annotate --no-version {regions[number]}--pair-logic exact "
-                    f"-i 'N_ALT=1' -k {mark}-a {quoted(cache)} "
-                    f"{quoted(source)} -c INFO -Ou | tee {pipes} | {alone}\n"
-                    "wait $M" + ("; wait $N" if near else "") + f"\nrm -f {pipes}",
-                    folder,
-                )
-                # With duplicates, the misses elsewhere and every record at a
-                # duplicate position (taken from the input, never from the
-                # lookup) are merged by position.
-                if duplicates[number]:
-                    dups = folder / "duplicates.tsv"
-                    dups.write_text("".join(f"{row}\n" for row in duplicates[number]))
-                    command(
-                        "mv misses.bcf missed.bcf && "
-                        f"{tool} view --no-version -T ^{quoted(dups)} missed.bcf "
-                        "-o elsewhere.bcf -Ob -W && "
-                        f"{tool} view --no-version -R {quoted(dups)} --regions-overlap 0 "
-                        f"{quoted(source)} -o duplicated.bcf -Ob -W --threads 1 && "
-                        f"{tool} concat --no-version -a elsewhere.bcf duplicated.bcf "
-                        "-o misses.bcf -Ob --threads 1",
-                        folder,
-                    )
-                if shared[number]:
-                    missed = set(
-                        subprocess.check_output(
-                            [bcftools, "query", "-f", "%CHROM\t%POS\n"]
-                            + [str(folder / "misses.bcf")],
-                            text=True,
-                        ).splitlines()
-                    )
-                    exposed[number] = [r for r in shared[number] if r in missed]
-                if exposed[number]:
-                    (folder / "exposed.tsv").write_text(
-                        "".join(f"{row}\n" for row in exposed[number])
-                    )
-
-            manager.logger.info(
-                f"Step 1/4: Exact biallelic cache overlay in {len(folders)} shard(s), "
-                f"cache access by {'windows' if windowed else 'contigs'}; input unchanged"
-            )
-            prepared: list = [None] * len(folders)
-            pool = ThreadPoolExecutor(max_workers=threads)
-
-            def abort():
-                """Release the feeder and stop an early-started recipe."""
-                failed.set()
-                for event in ready:
-                    event.set()
-                if started and started["process"].poll() is None:
-                    stop_recipe(manager, work, started)
-
-            try:
-                list(pool.map(lookup, range(len(folders))))
-            except BaseException:
-                failed.set()
-                pool.shutdown(wait=True, cancel_futures=True)
-                abort()
-                raise
-            # Merge inputs are still being prepared; merge waits for each.
-            pool.shutdown(wait=False)
+            missing = layout.missing
             recipe_input = work / "misses.bcf"
-            try:
-                if scans is None and shards and sum(scanned) != total:
-                    raise RuntimeError(
-                        "Shard key scans read a different number of records"
-                    )
-                sites = sum(len(d) for d in duplicates)
-                if sites:
-                    manager.logger.warning(
-                        f"Duplicate variant keys at {sites} position(s): every record "
-                        "there is annotated by the recipe"
-                    )
-                manager.logger.info(
-                    "Step 2/4: Select actual misses, not pre-existing tags"
-                )
-                parts = " ".join(quoted(folder / "misses.bcf") for folder in folders)
-                command(
-                    f"{tool} concat --no-version --naive {parts} -o {quoted(recipe_input)} && "
-                    f"{tool} index -f {quoted(recipe_input)}"
-                )
-                missing = count(bcftools, recipe_input)
-            except BaseException:
-                abort()
-                raise
+            annotated = work / "recipe.bcf"
             # The recipe output is checked while the shards are merged; nothing
             # is published before that check has passed.
             checker = ThreadPoolExecutor(max_workers=1)
             checked = None
-            if started:
-                manager.logger.info(
-                    f"Step 3/4: Annotating {missing} unchanged records (started early)"
-                )
-                feeder.join()
-                status = finish_recipe(manager, work, started)
-                fifo.unlink(missing_ok=True)
-                if feed_errors:
-                    raise RuntimeError(
-                        f"Streaming misses to the recipe failed: {feed_errors[0]}"
-                    )
-                if missing and status:
-                    raise subprocess.CalledProcessError(status, started["recipe"])
-            elif missing:
-                manager.logger.info(f"Step 3/4: Annotating {missing} unchanged records")
-                run_recipe(manager, work, command, recipe_input, annotated)
             if missing:
                 checked = checker.submit(
                     check_recipe, manager, work, recipe_input, annotated, tag, bcftools
                 )
-            manager.logger.info("Step 4/4: Overlay annotations; retain every record")
-
-            parsed: list = [None] * len(folders)
-            dictionaries: list = [None] * len(folders)
-
-            def merge(number):
-                """Merge one shard's hits and recipe results by position.
-
-                Hits, recipe results and exposed positions never share a
-                position, so every position is read from one file and keeps
-                that file's record order. Every record at an exposed position
-                is taken from the input, in input order, and annotated from a
-                file that holds all of them (cache hits and recipe results),
-                so none changes place. A hit at a duplicate position is not
-                used: the recipe annotated every record there.
-                """
-                folder = folders[number]
-                prepared[number].result()
-                files = ["hits.bcf"]
-                skip = "-T ^exposed.tsv " if exposed[number] else ""
-                if exposed[number]:
-                    files.append("rest.bcf")
-                elif shared[number]:
-                    files.append("near.bcf")
-                if missing:
-                    command(
-                        f"{tool} view --no-version {regions[number]}{skip}"
-                        f"{quoted(annotated)} -o slice.bcf -Ob0 -W",
-                        folder,
-                    )
-                    files.append("slice.bcf")
-                if exposed[number]:
-                    at = "-R exposed.tsv --regions-overlap 0 "
-                    command(
-                        f"{tool} view --no-version {at}{quoted(annotated)} "
-                        "-o fresh.bcf -Ob -W && "
-                        f"{tool} concat --no-version -a cached.bcf fresh.bcf "
-                        "-o both.bcf -Ob -W && "
-                        f"{tool} annotate --no-version --pair-logic exact -a both.bcf "
-                        "-c INFO own.bcf -o exposed.bcf -Ob -W",
-                        folder,
-                    )
-                    files.append("exposed.bcf")
-                if len(files) > 1:
-                    command(
-                        f"{tool} concat --no-version -a {' '.join(files)} "
-                        f"-o final.bcf -Ob{level} -W --threads {shard_threads}",
-                        folder,
-                    )
-                else:
-                    command(
-                        f"{tool} view --no-version hits.bcf -o final.bcf "
-                        f"-Ob{level} -W --threads {shard_threads}",
-                        folder,
-                    )
-                dictionaries[number] = dictionary(bcftools, folder / "final.bcf")
-                # Read while other shards still run; gathering then only joins.
-                try:
-                    parsed[number] = Csi(folders[number] / "final.bcf.csi")
-                except INDEX_ERRORS:
-                    parsed[number] = None
-
-            try:
-                with ThreadPoolExecutor(max_workers=threads) as pool:
-                    list(pool.map(merge, range(len(folders))))
-            finally:
-                # A recipe that altered records explains a failed merge best.
-                checker.shutdown(wait=True)
-                if checked:
-                    checked.result()
-            # Gather by BGZF block copy: shards are coordinate-disjoint and in
-            # file order, so nothing is decoded or recompressed here. Their
-            # indexes, written while each shard was compressed, are joined too.
-            gather_start = time.monotonic()
-            # Copied blocks are decoded with the first shard's header, so
-            # every shard must number its contigs and tags the same way.
-            uniform = len(set(dictionaries)) == 1
-            joined = False
-            if uniform:
-                try:
-                    joined = gather(
-                        [folder / "final.bcf" for folder in folders],
-                        staged,
-                        threads,
-                        parsed,
-                    )
-                except INDEX_ERRORS as error:
-                    manager.logger.warning(
-                        f"Joining shard indexes failed ({error}); indexing"
-                    )
-            else:
-                manager.logger.warning("Shard headers differ; recoding the shards")
-            if joined:
-                result = subprocess.CompletedProcess(["gather"], 0)
-            else:
-                parts = " ".join(quoted(folder / "final.bcf") for folder in folders)
-                how = "--naive " if uniform else f"-Ob{level} --threads {threads} "
-                result = command(
-                    f"{tool} concat --no-version {how}{parts} -o {quoted(staged)} && "
-                    f"{tool} index -f --threads {threads} {quoted(staged)}"
-                )
-            manager.logger.info(
-                f"Gathered {len(folders)} shard(s) "
-                f"{'with joined indexes' if joined else 'and indexed the output'} "
-                f"in {time.monotonic() - gather_start:.3f}s"
+            result, joined = merge_shards(
+                layout,
+                bcftools,
+                threads,
+                work,
+                staged,
+                manager.logger,
+                level,
+                checker=checker,
+                checked=checked,
             )
-            stats = {
-                "shards": len(folders),
-                "duplicate_sites": sites,
-                "joined_index": joined,
-                "recipe_streamed": stream,
-                "planning": planning if shards else None,
-                "exposed_sites": sum(len(e) for e in exposed),
-                "cache_access": "windows" if windowed else "contigs",
-                "output_level": level,
-                "hit_marker": marked,
-            }
+            stats.update(joined_index=joined, output_level=level)
         if count(bcftools, staged) != total:
             raise RuntimeError("Final output record count differs from input")
         if stdout:

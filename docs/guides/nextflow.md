@@ -1,0 +1,90 @@
+# Nextflow and separate containers
+
+**v0.7 development feature.** Use two VCFcache tasks around your existing annotation
+task. Each runs in its own image. For a single job, [standalone annotation](own-pipeline.md)
+can overlap lookup and annotation and avoids writing the portable handoff.
+
+```text
+sample + cache → lookup ┬─ indexed misses → existing VEP ─┐
+                        └─ saved hits and order ──────────┴→ merge → complete sample
+```
+
+With no misses the workflow skips VEP. Only the complete sample goes to downstream
+processing. VEP statistics, if enabled, describe the misses alone.
+
+## Try it without Nextflow
+
+Build or download a [matching cache](../reference/caches.md) once with
+`cache-build`. Setup is unchanged. The cache's recipe, assembly, tool **and data**
+versions, plugin configuration and field order must match the external process.
+For example, build a **new** cache for VEP 110; do not use a VEP 115 cache with it.
+
+After [the offline tutorial](../get-started/tutorial.md), in the same shell:
+
+```bash
+vcfcache lookup -a "$CACHE" -i sample.bcf -o lookup --threads 2
+bcftools index -n lookup/misses.vcf.gz
+# Only this step needs the annotator and its resources:
+bcftools annotate -a reference.bcf -c INFO/CLNVAR --pair-logic exact \
+    -Oz -o external.vcf.gz lookup/misses.vcf.gz
+vcfcache merge -d lookup -i external.vcf.gz -o complete.vcf.gz --threads 2
+diff -u cached.records <(bcftools view -H complete.vcf.gz)
+```
+
+For zero misses, omit both the annotation task and `-i`:
+
+```bash
+vcfcache merge -d lookup -o complete.bcf
+```
+
+## Handoff contract
+
+| Stage | What to provide | What to keep |
+| --- | --- | --- |
+| Lookup | Sorted indexed VCF.gz or BCF; local recipe directory with `annotation.yaml`, annotated BCF and CSI | Entire new directory: `misses.vcf.gz` + TBI, `manifest.json`, `statistics.json`, `state/` |
+| External module | Just the misses and index, plus its ordinary references | VCF, VCF.gz or BCF with annotations in INFO. No index required by merge. |
+| Merge | Unmodified lookup directory and annotated misses | New `.vcf.gz` + TBI or `.bcf` + CSI, and `<output>.statistics.json` |
+
+- Lookup also accepts `--format bcf` (CSI) and `--format vcf` (plain, no index).
+  Prefer BCF for coordinates outside TBI's range. The supplied DSL2 modules use VCF.gz.
+- Merge works in fresh scratch space on the output filesystem. It does not need
+  the original input, cache, recipe executable or network. Keep the directory
+  together when moving or resuming; never edit it. Use a new output name per run.
+  Treat the bundle as sensitive sample data. Keep it in private work storage.
+- The manifest records a schema version, recipe SHA-256, assembly, expected tool
+  version, INFO definitions, counts and file checksums. These detect accidental
+  changes, not malicious replacements. Neither command executes the recipe or
+  its version probe. Optional `merge --tool-version 110.1` compares a caller-reported
+  string with the recipe pin, not an independently measured version.
+- Keep every record, even those with no annotation. Preserve order, alleles,
+  ID, QUAL, FILTER, samples, genotypes, FORMAT and unrelated INFO. Do not normalize,
+  sort ties, split, filter or add custom columns between lookup and merge.
+  Merge checks counts and ordered identity including FORMAT, INFO declarations
+  (Number/Type and exact CSQ declaration), and the final count. It cannot verify
+  the correctness of INFO values or distinguish recipes with identical headers.
+  [Check against direct annotation](verify-output.md) before scaling up.
+- On a CSQ mismatch check plugin order, versions and flags. On missing records,
+  check filters, unsupported contigs and truncated output. Correct the external
+  step and rerun merge. On a checksum failure recreate the lookup.
+- Statistics use record counts, fractional hit rate (null for empty input) and
+  seconds per VCFcache stage. Use Nextflow `-with-trace` for the external stage,
+  or wall time around the complete workflow. These JSON files are not standalone
+  `vcfcache compare` directories.
+
+## Nextflow
+
+The [DSL2 examples and tests](https://github.com/julius-muller/vcfcache/tree/main/integrations/nextflow)
+include a small offline example, an nf-core VEP subworkflow and wiring for
+[a VEP-first pipeline](https://github.com/julius-muller/vcfcache/tree/main/integrations/nextflow/examples/dkfz).
+On a development checkout use `integrations/nextflow/` on that branch.
+Nextflow is **not** a Python dependency.
+
+Use `[meta, sample, index, cache]` with a unique `[meta.id, meta.recipe]` per
+invocation. Keep that key intact through VEP. Results join by key, not arrival
+order. Use different recipe IDs and caches for different plugin combinations.
+The examples publish only final outputs and statistics, not hits or annotated misses.
+Use the same work directory and `-resume` after an interrupted run.
+
+Standard INFO-only annotators can use the same split. A tool that appends extra
+columns or needs a separate per-sample table needs an adapter; keep it downstream
+until then. Only [sample-independent annotations](compatibility.md) belong in a cache.

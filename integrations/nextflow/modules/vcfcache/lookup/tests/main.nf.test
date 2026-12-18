@@ -1,0 +1,25 @@
+nextflow_process {
+    name "Lookup exports indexed misses"
+    script "../main.nf"
+    process "VCFCACHE_LOOKUP"
+
+    test("One hit and six misses") {
+        when {
+            process {
+                """
+                def data = file(params.data)
+                input[0] = [ [id:'mixed', recipe:'identifiers'], data.resolve('mixed.vcf.gz'),
+                    data.resolve('mixed.vcf.gz.tbi'), data.resolve('sites/cache/identifiers') ]
+                """
+            }
+        }
+        then {
+            assert process.success
+            assert process.out.bundle.size() == 1
+            def output = process.out.bundle[0]
+            assert output[2].toString().trim() == '6'
+            assert path(output[1]).resolve('misses.vcf.gz.tbi').exists()
+            assert process.out.versions.size() == 1
+        }
+    }
+}

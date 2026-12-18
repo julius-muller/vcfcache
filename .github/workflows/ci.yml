@@ -155,6 +155,24 @@ jobs:
           VCFCACHE_BCFTOOLS: ${{ github.workspace }}/.local/bin/bcftools
         run: .venv/bin/python -m pytest -q --cov=vcfcache --cov-branch --cov-report=xml
 
+      - uses: nf-core/setup-nextflow@v2.1.4
+        with:
+          version: "25.10.2"
+          java-version: "21"
+
+      - name: Split annotation and Nextflow resume
+        run: |
+          set -euo pipefail
+          source .venv/bin/activate
+          demo="$GITHUB_WORKSPACE/integrations/nextflow/examples/demo"
+          scratch=$(mktemp -d)
+          cd "$scratch"
+          bash "$demo/prepare.sh" fixtures
+          nextflow run "$demo" -ansi-log false -with-trace first.tsv
+          bash "$demo/verify.sh" fixtures results first.tsv
+          nextflow run "$demo" -ansi-log false -resume -with-trace resume.tsv
+          test "$(grep -c CACHED resume.tsv)" -eq 5
+
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v7
         with:

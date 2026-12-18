@@ -1,0 +1,40 @@
+nextflow_pipeline {
+    name "Two samples, one external invocation"
+    script "./main.nf"
+
+    test("Mixed and bypass tasks remain paired") {
+        when { }
+        then {
+            assert workflow.success
+            assert workflow.trace.tasks().size() == 5
+            assert workflow.stdout.any { it.startsWith("Complete: allhits") }
+            assert workflow.stdout.any { it.startsWith("Complete: mixed") }
+        }
+    }
+
+    test("A sample ID can be reused across different recipes") {
+        when {
+            params {
+                same_id = true
+                two_recipes = true
+            }
+        }
+        then {
+            assert workflow.success
+            assert workflow.stdout.any { it.endsWith("shared.mixed.vcf.gz") }
+            assert workflow.stdout.any { it.endsWith("shared.allhits.vcf.gz") }
+        }
+    }
+
+    test("Duplicate ID and recipe fail even across the bypass") {
+        when {
+            params {
+                same_id = true
+            }
+        }
+        then {
+            assert !workflow.success
+            assert workflow.stdout.any { it.toLowerCase().contains("duplicate") }
+        }
+    }
+}

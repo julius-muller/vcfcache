@@ -48,7 +48,9 @@ download needed. [Hands-on tutorial](https://julius-muller.github.io/vcfcache/ge
 ## Annotate your samples
 
 Choose a cache that matches your genome build, annotator, version and data sources.
-You still need your annotator locally for cache misses.
+You still need your annotator for cache misses. **Nextflow (v0.7 development):**
+[keep your annotator in its own container](integrations/nextflow/README.md)
+with `lookup` and `merge`.
 
 - **[Ensembl VEP 116.3](https://julius-muller.github.io/vcfcache/get-started/quickstart/)** — GRCh38, `--everything --hgvsg`.
 - **[fastVEP 0.5.0](https://julius-muller.github.io/vcfcache/get-started/fastvep/)** — GRCh38, core consequences and HGVS.

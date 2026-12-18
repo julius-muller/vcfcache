@@ -3,8 +3,8 @@
 !!! abstract "In short"
     `annotate` is the everyday command. `cache-build --doi` downloads a published cache;
     `blueprint-init`, `blueprint-extend` and `cache-build -d` build your own. `list`, `push`, `compare`
-    and `demo` help around them. Every command takes `-v` (more log output), `-q` (less) and `--debug`
-    (keep the work directory).
+    and `demo` help around them. Use [`lookup` and `merge`](../guides/nextflow.md)
+    for an external annotation task. Both accept `-q` for quieter logs.
 
 This page is generated from `vcfcache <command> --help` by `scripts/gen_cli_reference.py`.
 
@@ -13,6 +13,8 @@ This page is generated from `vcfcache <command> --help` by `scripts/gen_cli_refe
 | [`blueprint-init`](#vcfcache-blueprint-init) | Initialize blueprint from VCF or Zenodo |
 | [`blueprint-extend`](#vcfcache-blueprint-extend) | Add variants to existing blueprint |
 | [`cache-build`](#vcfcache-cache-build) | Build or download annotated cache |
+| [`lookup`](#vcfcache-lookup) | Export cache misses and portable state for external annotation |
+| [`merge`](#vcfcache-merge) | Validate externally annotated misses and restore the complete sample |
 | [`annotate`](#vcfcache-annotate) | Annotate VCF using pre-built cache |
 | [`list`](#vcfcache-list) | List or inspect blueprints and caches |
 | [`push`](#vcfcache-push) | Upload cache to remote storage |
@@ -91,6 +93,40 @@ options:
   -y, --params YAML     (optional) Params YAML file with tool paths and resources. Auto-generated
                         if not provided.
   -f, --force           (optional) Force overwrite if cache already exists
+```
+
+## `vcfcache lookup`
+
+```text
+usage: vcfcache lookup [-h] -a CACHE -i INPUT -o OUTPUT [--format {vcf.gz,vcf,bcf}]
+                       [--threads THREADS] [-q]
+
+options:
+  -h, --help            show this help message and exit
+  -a, --cache CACHE     Local annotation cache directory
+  -i, --input INPUT     Sorted, indexed sample VCF.gz or BCF
+  -o, --output OUTPUT   New lookup directory
+  --format {vcf.gz,vcf,bcf}
+                        Misses format (default: vcf.gz with TBI)
+  --threads THREADS     Worker threads (default: 1)
+  -q, --quiet           Only show warnings and errors
+```
+
+## `vcfcache merge`
+
+```text
+usage: vcfcache merge [-h] -d LOOKUP [-i INPUT] -o OUTPUT [--tool-version TOOL_VERSION]
+                      [--threads THREADS] [-q]
+
+options:
+  -h, --help            show this help message and exit
+  -d, --lookup LOOKUP   Portable lookup directory
+  -i, --input INPUT     Annotated VCF, VCF.gz or BCF (omit only with zero misses)
+  -o, --output OUTPUT   New .bcf or .vcf.gz with index and .statistics.json
+  --tool-version TOOL_VERSION
+                        Caller-reported annotator version to compare with the recipe pin
+  --threads THREADS     Worker threads (default: 1)
+  -q, --quiet           Only show warnings and errors
 ```
 
 ## `vcfcache annotate`

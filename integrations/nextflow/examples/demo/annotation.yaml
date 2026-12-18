@@ -1,0 +1,6 @@
+genome_build: "GRCh38"
+annotation_cmd: |
+  ${params.annotation_tool_cmd} annotate -a "${params.reference}" \
+    -c INFO/CLNVAR --pair-logic exact -Ob -W -o "${OUTPUT_BCF}" "${INPUT_BCF}"
+must_contain_info_tag: CLNVAR
+required_tool_version: ""

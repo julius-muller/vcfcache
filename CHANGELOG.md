@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Added
+- v0.7: `lookup` and `merge` wrap an external INFO annotator without installing
+  it alongside VCFcache. Portable state, indexed misses, stage statistics,
+  order/FORMAT and CSQ schema checks, and an all-hit bypass. No cache migration.
+- Nextflow DSL2 modules, VEP subworkflow and synthetic examples in
+  [integrations/nextflow](integrations/nextflow/README.md). Standalone `annotate`
+  retains its parallel streaming path and remains the simplest single-process option.
+
 ## 0.6.2 (2026-12-15)
 
 This patch protects local caches during downloads and checks configured annotator versions.

@@ -1,0 +1,6 @@
+genome_build: "GRCh38"
+annotation_tool_cmd: "bcftools"
+bcftools_cmd: "bcftools"
+reference: "${EXAMPLE_REFERENCE}"
+threads: 2
+temp_dir: "/tmp"

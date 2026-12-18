@@ -53,7 +53,8 @@ vc list --inspect "$CACHE"
 
 - **Already installed on the host?** [Use PyPI](../get-started/install.md#pypi) and run it
   directly. Host executables are not automatically available inside Docker.
-- **Annotator in its own container?** Run VCFcache on the host and use a wrapper as
+- **One image per process?** With v0.7, [split lookup and merge around your existing module](nextflow.md).
+- **Annotator in its own container with standalone annotate?** Run VCFcache on the host and use a wrapper as
   `annotation_tool_cmd`. The wrapper must pass stdin and stdout through, bind reference and
   report paths, and use the same image for the version check. For Docker use `-i` without `-t`.
 - **One image for the entire pipeline?** Extend `FROM ghcr.io/julius-muller/vcfcache:0.6.2`

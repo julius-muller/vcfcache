@@ -1,0 +1,21 @@
+nextflow_process {
+    name "Merge restores an all-hit sample without an annotator"
+    script "../main.nf"
+    process "VCFCACHE_MERGE"
+
+    test("Bypass") {
+        when {
+            process {
+                """
+                input[0] = [ [id:'allhits', recipe:'identifiers'], file(params.data + '/bypass'), [] ]
+                """
+            }
+        }
+        then {
+            assert process.success
+            assert process.out.vcf[0][0].id == 'allhits'
+            assert path(process.out.vcf[0][2]).exists()
+            assert path(process.out.stats[0][2]).text.contains('"missing_variants": 0')
+        }
+    }
+}

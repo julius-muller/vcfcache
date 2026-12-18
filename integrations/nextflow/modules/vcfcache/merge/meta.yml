@@ -1,0 +1,25 @@
+name: vcfcache_merge
+description: Check annotated misses and restore an indexed sample in original order.
+keywords: [annotation, cache, vcf, bcf]
+tools:
+  - vcfcache:
+      homepage: https://github.com/julius-muller/vcfcache
+      licence: [GPL-3.0-only]
+input:
+  - - meta: {type: map, description: Unique id and recipe plus sample metadata}
+    - bundle: {type: directory, description: Immutable lookup directory}
+    - annotated: {type: file, pattern: "*.{vcf,vcf.gz,bcf}", description: Annotated misses or empty list for all hits}
+output:
+  vcf:
+    - - meta: {type: map, description: Original metadata}
+      - vcf: {type: file, pattern: "*.vcf.gz", description: Complete annotated sample}
+      - tbi: {type: file, pattern: "*.vcf.gz.tbi", description: Tabix index}
+  stats:
+    - - meta: {type: map, description: Original metadata}
+      - lookup: {type: file, pattern: "*.lookup.json", description: Lookup statistics}
+      - merge: {type: file, pattern: "*.statistics.json", description: Merge statistics}
+  versions:
+    - - task.process: {type: string, description: Process name}
+      - vcfcache: {type: string, description: Tool name}
+      - version: {type: string, description: Installed version}
+authors: ["@julius-muller"]
