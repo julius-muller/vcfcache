@@ -13,6 +13,20 @@ for cluster in dev prod; do
     if [[ $cluster == prod ]]; then host=10.133.241.128; fi
     # Export an allowlist only: no work directories, VCFs, symlinks or logs.
     root=/mnt/data/slurm-results/$run/batch
+    # A specific output-only re-audit is allowed only by explicit opt-in.
+    if [[ $cluster == dev && -n ${3:-} ]]; then
+        [[ $3 =~ ^audit-[0-9]+-[0-9]+$ ]]
+        mkdir -p "$out/dev"
+        ssh -o BatchMode=yes -o ConnectTimeout=10 "ubuntu@$host" \
+            "sudo -n -u appuser bash -c 'set -e
+             cd $root/$3
+             test -f OUTPUTS_VALIDATED
+             grep -qx \"OUTPUTS_VALIDATED RESUME_FAILED\" status
+             tar -cf - workflow.tsv samples.tsv tasks.tsv status *.trace elapsed_ns.tsv'" \
+            | tar -xf - -C "$out/dev"
+        echo "dev: output-only re-audit $3; resume FAILED"
+        continue
+    fi
     state=$(ssh -o BatchMode=yes -o ConnectTimeout=10 -o LogLevel=ERROR "ubuntu@$host" \
         "sudo -n -u appuser bash -c 'cd $root || exit 75
          latest=\$(ls -dt attempt-* | head -1)

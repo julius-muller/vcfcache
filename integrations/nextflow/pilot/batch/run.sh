@@ -20,13 +20,20 @@ else
 fi
 test "$(df -Pk . | awk 'END{print $4}')" -ge 50000000
 if [[ -d $cohort && ${3:-} != recover ]]; then echo "Use a fresh run or recover"; exit 1; fi
-extra=()
-if [[ $BATCH_CLUSTER == prod ]]; then
-    extra=(-c "$pilot/immutable.config")
-    if [[ $cohort == smoke ]]; then
-        sha256sum smoke.tsv inputs/panel* cache/* vep.args > smoke.sha256
+# This harness is for the frozen pilot only. Never reuse this profile on
+# mutable inputs. Guard both clusters against unstable NFS timestamps.
+extra=(-c "$pilot/immutable.config")
+manifest=versions.sha256
+if [[ $cohort == smoke ]]; then
+    manifest=smoke.sha256
+    if [[ ! -e $manifest && ! -d $cohort ]]; then
+        sha256sum smoke.tsv inputs/panel* cache/* vep.args release07.sif > "$manifest"
     fi
 fi
+verify() {
+    (cd "$base" && grep -v '  /mnt/data/' "$manifest" | sha256sum -c --quiet -)
+}
+verify
 mkdir -p "$cohort"
 cd "$cohort"
 mkdir "attempt-$SLURM_JOB_ID"
@@ -55,11 +62,7 @@ launch() {
 for arm in "${arms[@]}"; do
     launch "$arm" first "${3:-}"
 done
-if [[ $BATCH_CLUSTER == prod ]]; then
-    manifest=versions.sha256
-    if [[ $cohort == smoke ]]; then manifest=smoke.sha256; fi
-    (cd "$base" && grep -v '  /mnt/data/' "$manifest" | sha256sum -c --quiet -)
-fi
+verify
 for arm in "${arms[@]}"; do
     launch "$arm" resume
 done

@@ -69,12 +69,33 @@ container checksums. The cache BCFs had different build timestamps but the
 same 18,869,857 records (SHA-256 of decompressed BCF after the header:
 `3a33024fc8a7aae376e31516a7d4f36df70c5c6533240802fd1d474d21000bc1`).
 
-On prod the initial default resume check reran tasks on unchanged files.
-The **benchmark only** uses [immutable.config](immutable.config) on that site:
+The initial default resume check reran tasks on prod. The full dev run
+also reran tasks with default hashing. The **benchmark only** now uses
+[immutable.config](immutable.config) on both clusters:
 ignore timestamps for Nextflow caching and check the staged inputs against
 SHA-256 before the unchanged resume. Keep reference mounts read-only and
 versioned. Do not copy this setting for mutable data; same-size changes can be
-missed. On dev the default cache mode is used.
+missed. Cache mode is not part of the production modules.
+
+## Results (20 December 2026)
+
+| Site | WGS median | Exome median | Direct batch | Cached batch | Batch speedup | Resume reused |
+|---|---:|---:|---:|---:|---:|---:|
+| Dev | 9.50× | 2.17× | 151.8 min | 17.6 min | 8.63× | 18/36 |
+| Prod | 9.71× | 2.50× | 241.5 min | 28.1 min | 8.58× | 36/36 |
+
+Per site, 14,750,442 of 14,751,230 comparisons were identical. The other
+788 differed only in HGNC_ID ([Ensembl #1959](https://github.com/Ensembl/ensembl-vep/issues/1959)).
+Dev exome execution time vs the earlier standalone pilot missed the +20%
+target (+42.3%). Joining eight shards on the shared mount took ~24 s alone.
+The [Rust timing control](../rust/README.md) tests local merge scratch separately.
+
+Dev 169 finished all 36 timed tasks. On resume, two lookups, seven VEP tasks
+and nine merges ran again. Job 225 rechecked the original work directories via
+the **first** traces and produced the timing report. Its nonzero exit preserves
+the failed resume gate. The logs do not establish exactly why hashes changed.
+Dev 230 with the frozen-input profile passed both panels (496 records, 8/8
+tasks reused). This is a separate smoke test, not a repeat of the full batch.
 
 ## Review and recovery
 
@@ -96,7 +117,19 @@ bash integrations/nextflow/pilot/batch/collect.sh drafts/v07-nextflow
 The optional second argument is the run directory name. Use a fresh destination
 for each campaign. Exit 75 means pending or unavailable. The collector downloads
 only timings, comparisons in aggregate, traces and status, not logs or variants.
-It requires both PASS markers. The report rejects recovered timings.
+It normally requires both PASS markers. The report rejects recovered timings.
+For the original December pair, explicitly select the independently validated
+dev results. This **does not** turn the failed resume into a pass:
+
+```bash
+bash integrations/nextflow/pilot/batch/collect.sh drafts/v07-nextflow \
+    nf07-batch-ae4a76c18-20261220 audit-169-225
+```
+
+To audit a completed run after an unexpected resume, submit `reaudit.sh dev 169`
+from the staged root on a worker (substitute site and original job). It needs
+the original work directories and immutable input hashes, not the annotator.
+It writes a fresh audit directory and returns failure on an unsuccessful resume.
 
 - `tasks.tsv`: raw Nextflow realtime, elapsed duration and difference (includes
   scheduling and detection, not pure queue time), sampled peak RSS, CPU estimate,

@@ -102,6 +102,13 @@ Use the same work directory and `-resume` after an interrupted run.
    lookup, VEP on misses and merge from the trace. Don't count tasks reused by
    Nextflow as fast annotation. Startup can dominate a short, single-sample run.
 
+If merge is slow on network storage, try running just that process on
+worker-local scratch. Keep the work directory on shared storage for resume.
+Provide enough space for intermediate files and make the scratch directory
+accessible inside your container. Compare complete outputs and elapsed time
+including stage-out. See `integrations/nextflow/pilot/rust/local-merge.config`
+for a site-specific example. Do not ignore timestamps on mutable inputs.
+
 The checkout includes a multi-sample example and Slurm validation procedure
 under `integrations/nextflow/pilot/batch/`. Its partitions, resource paths and
 worker exclusions are site-specific.

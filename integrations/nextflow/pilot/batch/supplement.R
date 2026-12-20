@@ -8,6 +8,28 @@ read.both <- function(name) do.call(rbind, lapply(c("dev","prod"), function(site
 x <- read.both("samples")
 workflow <- read.both("workflow")
 tasks <- read.both("tasks")
+resumes <- do.call(rbind, lapply(c("dev","prod"),function(site) {
+  path <- file.path(out,site)
+  status <- tail(readLines(file.path(path,"status")),1)
+  data <- do.call(rbind,lapply(c("direct","cached"),function(arm) {
+    trace <- function(mode) read.delim(file.path(path,paste0(arm,".",mode,".trace")))
+    a <- trace("first")
+    b <- trace("resume")
+    stopifnot(!anyDuplicated(a$name),!anyDuplicated(b$name),setequal(a$name,b$name),
+              all(a$status=="COMPLETED"),all(b$status %in% c("COMPLETED","CACHED")),
+              nrow(a)==if(arm=="direct") 9 else 27)
+    reused <- b$status=="CACHED"
+    stopifnot(all(b$hash[reused]==a$hash[match(b$name[reused],a$name)]))
+    data.frame(cluster=site,arm=arm,reused=sum(reused),total=nrow(a))
+  }))
+  if (all(data$reused==data$total)) stopifnot(endsWith(status,"PASS")) else
+    stopifnot(status=="OUTPUTS_VALIDATED RESUME_FAILED")
+  data
+}))
+resume.ok <- all(resumes$reused==resumes$total)
+resume.text <- paste("Unchanged resume (tasks reused):",
+  paste(with(resumes,sprintf("%s %s %d/%d",cluster,arm,reused,total)),collapse="; "),
+  "— excluded from first-run timings.")
 ref <- read.delim(args[2])
 ref <- subset(ref, assay %in% c("wes","wgs"))
 ref$sample <- paste(ref$assay,ref$sample,sep="_")
@@ -41,6 +63,7 @@ tab$within_targets <- with(tab,ifelse(assay=="Genome",speedup>=8 & overhead_pct<
                                       speedup>=2 & overhead_pct<=20))
 write.tab(tab,"summary.tsv")
 write.tab(workflow,"workflows.tsv")
+write.tab(resumes,"resume.tsv")
 ink <- "#243649"
 blue <- "#305E89"
 green <- "#007C72"
@@ -123,16 +146,22 @@ text <- c("# VCFcache v0.7 · Nextflow / Slurm supplement",
     t <- setNames(w$elapsed_s/60,w$arm)
     sprintf("On %s, the nine-input batch took %.1f min direct and %.1f min cached (%.2f×).",site,t["direct"],t["cached"],t["direct"]/t["cached"])
   }),"",
-  sprintf(paste("Of %d record comparisons across both deployments, %d were identical.",
-                "HGNC_ID differed in %d, CLIN_SIG ordering in %d and INFO ordering alone in %d.",
-                "Field categories can overlap. No other differences passed validation."),
-          sum(x$records),sum(x$identical),sum(x$hgnc),sum(x$clin_order),sum(x$info_order)),
+  sapply(levels(x$cluster),function(site) {
+    z <- subset(x,cluster==site)
+    sprintf("On %s, %s of %s records matched exactly; %s differed in HGNC_ID, %d in CLIN_SIG order and %d in INFO order alone.",
+            site,prettyNum(sum(z$identical),big.mark=","),prettyNum(sum(z$records),big.mark=","),
+            sum(z$hgnc),sum(z$clin_order),sum(z$info_order))
+  }),
+  "", "HGNC_ID differences are consistent with the [known Ensembl VEP issue](https://github.com/Ensembl/ensembl-vep/issues/1959). No unexpected differences were detected.",
+  "", resume.text,
   "", "![Workflow comparison](S_NF.png)", "",
   "**Supplementary Figure.** A, independent Slurm tasks with or without VCFcache. B, paired task runtimes; each line is one input. C, speedup against the corresponding direct VEP run; dashed line, no gain. D, mean cached task duration per input, including scheduler and task-launch delay (task duration minus execution time), not workflow wall time. WES, whole-exome sequencing subset; WGS, whole-genome sequencing.",
   "")
 writeLines(text,file.path(out,"Supplement.md"))
 review <- c("# VCFcache 0.7 · Decision pending", "",
-  "Both paired Slurm audits passed, including unchanged resume. Review before merging or publishing.",
+  "Original timed output pairs passed concordance checks on both clusters.", "",
+  resume.text,"",
+  if(resume.ok) "Resume passed." else "Resume failed on the original campaign. Evaluate the separate recovery check before release.",
   "", "| Site | Assay | Task speedup | Change vs prior standalone | Target |",
   "|---|---|---:|---:|---|",
   with(tab,sprintf("| %s | %s | %.2f× | %+.1f%% | %s |",cluster,assay,speedup,overhead_pct,

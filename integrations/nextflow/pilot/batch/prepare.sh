@@ -38,5 +38,5 @@ for assay in panel wgs wes; do
         printf '%s\t%s\t%s\n' "$id" "$output" "$n" >> "$kind.tsv"
     done
 done
-sha256sum inputs/* cache/* vep.args >> versions.sha256
+sha256sum batch.tsv inputs/* cache/* vep.args >> versions.sha256
 touch READY

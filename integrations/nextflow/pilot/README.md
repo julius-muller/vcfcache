@@ -120,7 +120,11 @@ coordinator with `scheduler` instead of `smoke`; this requires nested sbatch
 and shared scratch. The final job writes cluster-only TSVs under `report/`
 even on partial completion, returning failure unless all 22 rows are present.
 
-## ANNOVAR compatibility
+## Other annotators
+
+See the [fastVEP and vep-rs timing check](rust/README.md) for a single exome with shared storage and local merge scratch.
+
+### ANNOVAR compatibility
 
 The separate [ANNOVAR pilot](annovar/README.md) passed for biallelic hg38
 RefGene panel and exome controls. It uses a small dedicated cache and a local

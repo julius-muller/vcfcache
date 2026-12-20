@@ -25,9 +25,9 @@ def audit(row):
     folder = log / key
     folder.mkdir()
     prefix = key + ".af001"
-    cached = Path("cached/published") / prefix
+    cached = folders["cached", key] / prefix
     paths = {
-        "D": Path("direct/published") / (prefix + ".vep.vcf.gz"),
+        "D": folders["direct", key] / (prefix + ".vep.vcf.gz"),
         "C": Path(str(cached) + ".vcf.gz"),
     }
     declarations = []
@@ -85,10 +85,19 @@ def trace(arm, mode, ids):
 if __name__ == "__main__":
     samples = read(Path(sys.argv[1]))
     log = Path(sys.argv[2]).resolve()
+    # A resume can replace published files. Audit the original timed tasks.
+    ids = [row["id"] for row in samples]
+    folders = {}
+    first = {}
     for arm in ("direct", "cached"):
-        ids = [row["id"] for row in samples]
-        if trace(arm, "first", ids) != trace(arm, "resume", ids):
-            raise ValueError(f"{arm}: task hashes changed")
+        first[arm] = trace(arm, "first", ids)
+        for (key, stage), task_hash in first[arm].items():
+            if stage in {"DIRECT_VEP", "VCFCACHE_MERGE"}:
+                (folders[arm, key],) = Path(arm, "work").glob(task_hash + "*")
     with ThreadPoolExecutor(max_workers=3) as pool:
         list(pool.map(audit, samples))
-    print("Validated", sys.argv[3], len(samples), "samples")
+    print("Validated", sys.argv[3], len(samples), "original output pairs")
+    (log / "OUTPUTS_VALIDATED").touch()
+    for arm in ("direct", "cached"):
+        if first[arm] != trace(arm, "resume", ids):
+            raise ValueError(f"{arm}: task hashes changed")
