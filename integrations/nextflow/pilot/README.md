@@ -122,6 +122,9 @@ even on partial completion, returning failure unless all 22 rows are present.
 
 ## Other annotators
 
+The [multi-assay study](matrix/README.md) compares cached and direct Nextflow
+with cached standalone annotation on the same worker for each input.
+
 See the [fastVEP and vep-rs timing check](rust/README.md) for a single exome with shared storage and local merge scratch.
 
 ### ANNOVAR compatibility

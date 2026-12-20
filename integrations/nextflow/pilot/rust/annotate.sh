@@ -2,6 +2,8 @@
 # Full public campaign recipe. Keep the same host binary for both paths.
 set -euo pipefail
 tool=$1 input=$2 cpus=$3 cached=$4
+run_annotator() {
+local -a cmd
 case $tool in
 fastvep)
   root=/mnt/data/apps/fastvep/0.5.0
@@ -32,4 +34,7 @@ veprs)
   ;;
 *) exit 2 ;;
 esac
-bcftools view --no-version -Ov "$input" | "${cmd[@]}" | bcftools view --no-version -Oz -W=tbi --threads "$cpus" -o direct.vcf.gz
+  "${cmd[@]}"
+}
+if [[ $input == - ]]; then run_annotator; exit; fi
+bcftools view --no-version -Ov "$input" | run_annotator | bcftools view --no-version -Oz -W=tbi --threads "$cpus" -o direct.vcf.gz
