@@ -5,6 +5,8 @@ All hits? Only lookup and merge run. See the [CLI contract](../../docs/guides/ne
 and [DKFZ VEP-first wiring](examples/dkfz/README.md). These are local components,
 not an upstream nf-core release. No changes to the cache format or one-time build.
 
+For the VEP 116 timing comparison, see the [Slurm pilot](pilot/README.md).
+
 ## Five-minute smoke test
 
 From the repository root with this branch installed in an active virtual environment,
