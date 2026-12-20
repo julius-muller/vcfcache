@@ -85,6 +85,27 @@ order. Use different recipe IDs and caches for different plugin combinations.
 The examples publish only final outputs and statistics, not hits or annotated misses.
 Use the same work directory and `-resume` after an interrupted run.
 
+### Moving to a cluster
+
+1. Start with one sample and your usual VEP flags, image, references and CPU
+   allocation. Compare direct VEP with the **merged** output, including CSQ,
+   sample columns and the index. Then try two inputs together, one with no misses.
+2. Keep the sample tuples on one queue channel. Supply shared references as
+   values. Mount the cache and references read-only at paths accessible to every
+   worker. Reserve private, shared, writable storage for work and final output.
+   Never publish intermediate VEP results as complete samples.
+3. Keep the launch directory, `.nextflow/` and `work/` until validation is complete.
+   On unchanged inputs, check that `-resume -with-trace resumed.tsv` reuses
+   completed tasks. If tasks unexpectedly repeat, check paths, file timestamps
+   and mount consistency. Use new, versioned paths when resources change.
+4. Time the entire workflow for throughput. For per-sample execution time, add
+   lookup, VEP on misses and merge from the trace. Don't count tasks reused by
+   Nextflow as fast annotation. Startup can dominate a short, single-sample run.
+
+The checkout includes a multi-sample example and Slurm validation procedure
+under `integrations/nextflow/pilot/batch/`. Its partitions, resource paths and
+worker exclusions are site-specific.
+
 Standard INFO-only annotators can use the same split. A tool that appends extra
 columns or needs a separate per-sample table needs an adapter; keep it downstream
 until then. Only [sample-independent annotations](compatibility.md) belong in a cache.

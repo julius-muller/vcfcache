@@ -14,8 +14,9 @@
 | GRCh37 (lifted) | AF ≥ 1% | Ensembl VEP 115.2 `--everything` | | [10.5281/zenodo.18189348](https://doi.org/10.5281/zenodo.18189348) |
 | GRCh37 (lifted) | AF ≥ 10% | Ensembl VEP 115.2 `--everything` | | [10.5281/zenodo.18189051](https://doi.org/10.5281/zenodo.18189051) |
 
-The gnomAD AF ≥ 1% blueprint alone (no annotation) is
-[10.5281/zenodo.18190436](https://doi.org/10.5281/zenodo.18190436).
+For a different recipe, download the gnomAD AF ≥ 1% blueprint alone (no
+annotations): [GRCh38](https://doi.org/10.5281/zenodo.18190436) or
+[GRCh37, lifted from GRCh38](https://doi.org/10.5281/zenodo.18190442).
 
 ## Download locations
 

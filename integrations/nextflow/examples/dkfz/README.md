@@ -58,3 +58,33 @@ those columns, regenerate the BED from misses, map `ANNOVAR_FUNCTION`, `GENE`,
 `EXONIC_CLASSIFICATION`, `ANNOVAR_TRANSCRIPTS`, `SEGDUP` and `CYTOBAND` into
 typed INFO fields, and reconstruct the exact `newCols2vcf.pl` layout. This
 requires its own recipe and validation. Don't send the augmented table to merge.
+
+## Independent validation handover
+
+1. Confirm local approval and run the [public demo](../../README.md) first.
+   Use the tested 0.7 checkout and build a local SIF. The published 0.6.2
+   image does not have lookup and merge.
+2. Build the matching VEP 110 cache once. The hg19 1% blueprint is available via
+   `vcfcache blueprint-init --doi 10.5281/zenodo.18190442 -o blueprints`.
+   Confirm the assembly and use a **newly annotated** recipe directory.
+3. On one approved input, use separate output directories and fresh work for
+   each timed path. Run the existing workflow with caching off and then on.
+   Record the VEP flags, data versions, threads, hit counts and elapsed time.
+   Keep the same downstream steps. Check that the final output parses, that
+   indexed counts match, and compare every ordered record and header definition.
+   Investigate differences locally before expanding to 10–20 inputs.
+4. Test restart separately, outside the timer. Keep logs, traces and detailed
+   comparisons on site. Share only approved aggregate results; no IDs,
+   variant examples, paths, command lines or private workflow files.
+
+Record one row per assay, filtering stage and recipe. Calculate speedup per
+input (direct / cached) **before** taking the median. Count and describe any
+differences by field; do not silently ignore them.
+
+| Assay / stage / recipe | n | Median hit % | Median direct / cached min | Median speedup | Records compared | Differences by field | Downstream check |
+|---|---:|---:|---:|---:|---:|---|---|
+| | | | | | | | |
+
+For reporting, distinguish VEP-stage time from end-to-end workflow time.
+Include the one-time build cost separately. The [public ANNOVAR control](../../pilot/annovar/README.md)
+is a different test, not validation of the DKFZ adapter.

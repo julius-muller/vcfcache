@@ -54,6 +54,24 @@ Slurm-executor check (coordinator 141, tasks 142–144) ran lookup, VEP and
 merge as three jobs in 64.1 s including scheduling. This tests deployment
 only and is excluded from all ratios.
 
+## Validated single-sample results
+
+All 18 timed jobs passed. In 42 paired rounds, both split paths matched
+standalone cached VEP for all 29,879,230 input records (59,758,460 comparisons;
+no HGNC_ID or ordering exceptions needed). This does **not** compare whole
+genomes with uncached VEP. The [Slurm batch study](batch/README.md) does.
+
+| Assay | Dev: C/B | Dev: C/A | Prod: C/B | Prod: C/A |
+|---|---:|---:|---:|---:|
+| Panel | +51.9% | +62.7% | +44.7% | +52.8% |
+| Exome | +4.5% | +7.6% | +7.2% | +7.9% |
+| Genome | +4.5% | +3.6% | +2.6% | +6.6% |
+
+[Elapsed time](evidence/runtime.png) · [Overhead](evidence/overhead.png) ·
+[Paired observations](evidence/paired.tsv) · [Summary](evidence/summary.tsv)
+· [Resources](evidence/resources.tsv). Recreate the plots with
+`Rscript --vanilla plot.R evidence` from this directory.
+
 ## Collect or refresh
 
 From the repository root with SSH access to the two heads, rsync, Python ≥3.10,

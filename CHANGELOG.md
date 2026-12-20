@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Nextflow DSL2 modules, VEP subworkflow and synthetic examples in
   [integrations/nextflow](integrations/nextflow/README.md). Standalone `annotate`
   retains its parallel streaming path and remains the simplest single-process option.
+- Separate-container [VEP validation and timing harness](integrations/nextflow/pilot/README.md),
+  multi-sample Slurm example, resume and failure-recovery tests, and a
+  [VEP-first integration checklist](integrations/nextflow/examples/dkfz/README.md).
+  Custom-column ANNOVAR remains downstream, outside the cached step.
 
 ## 0.6.2 (2026-12-15)
 

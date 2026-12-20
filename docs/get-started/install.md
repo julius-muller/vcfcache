@@ -12,9 +12,15 @@ Install from PyPI in that environment. Choose one option below. Each ends with
 | [Apptainer](#apptainer) | Clusters without Docker | The same image as Docker | Apptainer |
 | [Git](#git) | Editing or testing source code | Editable checkout with test tools | Git, Python ≥3.11 and [command-line tools](#command-line-tools) |
 
-None of these includes VEP, fastVEP or their databases. For real annotation, the command in
-your recipe must be runnable **where VCFcache runs**. A public cache supplies annotations,
-not the software for cache misses.
+None of these includes VEP, fastVEP or their databases. For standalone annotation the
+recipe command must be runnable **where VCFcache runs**. A public cache supplies
+annotations, not the software for cache misses.
+
+**Testing separate containers?** The [Nextflow integration](../guides/nextflow.md)
+requires the 0.7 development checkout, not the 0.6.2 packages below. From that
+checkout, follow the Git installation steps after cloning, or build the image
+with `docker build --target final -f docker/Dockerfile.vcfcache -t vcfcache:split-test .`.
+Pass `--vcfcache_image vcfcache:split-test` to the Docker examples.
 
 ## Docker
 

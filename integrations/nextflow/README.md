@@ -5,7 +5,8 @@ All hits? Only lookup and merge run. See the [CLI contract](../../docs/guides/ne
 and [DKFZ VEP-first wiring](examples/dkfz/README.md). These are local components,
 not an upstream nf-core release. No changes to the cache format or one-time build.
 
-For the VEP 116 timing comparison, see the [Slurm pilot](pilot/README.md).
+For the VEP 116 timing comparison, see the [single-input pilot](pilot/README.md)
+and [multi-input Slurm workflow](pilot/batch/README.md).
 
 ## Five-minute smoke test
 
@@ -106,6 +107,7 @@ export VCFCACHE_TEST_DATA="$PWD/fixtures"
 (cd "$NF" && nf-test test)
 mkdir measure
 (cd measure && bash "$NF/examples/demo/measure.sh")
+bash "$NF/pilot/batch/recovery.sh"
 ```
 
 Tested with nf-test 0.9.5. The measure script takes an optional `BASELINE`
@@ -117,3 +119,17 @@ outputs matched. These short measurements include process startup, not scheduler
 time; the difference between standalone versions is within run-to-run variation.
 The split materializes files, verifies checksums and loses streaming overlap.
 Measure the actual WGS recipe on target storage before drawing throughput conclusions.
+
+The recovery check uses a fresh temporary directory. It intentionally fails
+the external task, resumes it, simulates a lost merge file, then replaces one
+sample and checks which tasks rerun. The all-hit sample must remain unchanged.
+
+## Before proposing an nf-core contribution
+
+Keep lookup and merge independent of VEP. Propose the two modules first, then
+the VEP subworkflow using the upstream VEP module. The local metadata and
+nf-test fixtures are a starting point. Before submission, pin a published
+VCFcache environment, port the synthetic data to a public test fixture, and
+run the target repository's lint, module and subworkflow tests for each
+supported profile. Exclude site settings, patient data and licensed ANNOVAR
+assets. No upstream submission is part of this release candidate.
