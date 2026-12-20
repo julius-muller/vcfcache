@@ -102,11 +102,9 @@ coordinator with `scheduler` instead of `smoke`; this requires nested sbatch
 and shared scratch. The final job writes cluster-only TSVs under `report/`
 even on partial completion, returning failure unless all 22 rows are present.
 
-## ANNOVAR is a separate compatibility gate
+## ANNOVAR compatibility
 
-No authorized ANNOVAR executable with matching humandb files was available
-for this run. Start with a small `table_annovar.pl -vcfinput` control, fixing
-assembly, protocols, operations and database versions. Check headers, sample
-columns, multiallelic INFO and run-specific fields such as ANNOVAR_DATE before
-timing any recipe. Do not treat the DKFZ custom-column step as VCF input;
-it stays downstream of cached VEP until an adapter has been validated.
+The separate [ANNOVAR pilot](annovar/README.md) passed for biallelic hg38
+RefGene panel and exome controls. It uses a small dedicated cache and a local
+executor. Do not pool these timings with the Slurm campaign. The DKFZ
+custom-column step still runs downstream of cached VEP.

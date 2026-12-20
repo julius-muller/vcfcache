@@ -1,0 +1,5 @@
+genome_build: "GRCh38"
+annotation_cmd: |
+  ${params.annotation_tool_cmd} "${params.runner}" "${INPUT_BCF}" "${OUTPUT_BCF}"
+must_contain_info_tag: ANNOVAR_DATE
+required_tool_version: ""
