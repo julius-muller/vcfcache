@@ -1,10 +1,12 @@
-# Nextflow DSL2 · VCFcache 0.7 development
+# Nextflow DSL2 · VCFcache 0.7.0
 
 Reuse your annotator container: **lookup → annotate only misses → merge**.
 All hits? Only lookup and merge run. See the [CLI contract](../../docs/guides/nextflow.md)
 and [DKFZ VEP-first wiring](examples/dkfz/README.md). These are local components,
 not an upstream nf-core release. No changes to the cache format or one-time build.
 
+For [four annotators across three assays](pilot/matrix/README.md), compare
+cached and direct workflows separately from standalone overhead.
 For the VEP 116 timing comparison, see the [single-input pilot](pilot/README.md)
 and [multi-input Slurm workflow](pilot/batch/README.md).
 
@@ -31,7 +33,7 @@ Skip Docker commands for a local-only run. The demo builds the tutorial cache,
 uses a separate bcftools process and compares both complete outputs to standalone
 annotation. Expect one mixed sample (1/7 hits), one all-hit (1/1), **one**
 external annotation task and five cached tasks on resume. The examples default to
-the planned 0.7.0 image; override it with the local build until release.
+the 0.7.0 image; use the local build when testing a candidate before publication.
 
 For Apptainer, build a SIF from the local Docker image on a machine with both tools,
 then provide its absolute path on shared storage. Allow the external bcftools image

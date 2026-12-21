@@ -1,3 +1,6 @@
+# Private author drafts must never enter a build context.
+/drafts/
+
 # Exclude benchmark data from Docker builds (can be 1-2GB)
 tests/benchmarks/
 

@@ -31,7 +31,7 @@ gnomAD ≥1% blueprint. These are **custom pipelines**, not the downloadable def
 **Docker** — Python, bcftools, bgzip and tabix are included:
 
 ```bash
-docker run --rm ghcr.io/julius-muller/vcfcache:0.6.2 demo
+docker run --rm ghcr.io/julius-muller/vcfcache:0.7.0 demo
 ```
 
 **PyPI** — in a virtual environment, with bgzip and tabix on your PATH for the demo:
@@ -48,9 +48,10 @@ download needed. [Hands-on tutorial](https://julius-muller.github.io/vcfcache/ge
 ## Annotate your samples
 
 Choose a cache that matches your genome build, annotator, version and data sources.
-You still need your annotator for cache misses. **Nextflow (v0.7 development):**
-[keep your annotator in its own container](integrations/nextflow/README.md)
-with `lookup` and `merge`.
+You still need your annotator for cache misses.
+
+**Using Nextflow?** Keep your existing annotator container and wrap it with
+`vcfcache lookup` and `vcfcache merge`. [Tutorial and DSL2 modules](integrations/nextflow/README.md).
 
 - **[Ensembl VEP 116.3](https://julius-muller.github.io/vcfcache/get-started/quickstart/)** — GRCh38, `--everything --hgvsg`.
 - **[fastVEP 0.5.0](https://julius-muller.github.io/vcfcache/get-started/fastvep/)** — GRCh38, core consequences and HGVS.

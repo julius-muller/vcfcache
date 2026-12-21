@@ -8,6 +8,7 @@
 
 ## Decide
 
+- Separate containers or an existing Nextflow module → [sequence C](#sequence-c-separate-containers).
 - The user has a sorted, indexed GRCh38 VCF/BCF with `chr` contigs and Ensembl VEP 116.3 → use the
   public cache (sequence A).
 - For fastVEP 0.5.0 core use the [fastVEP quick start](get-started/fastvep.md).
@@ -45,7 +46,32 @@ vcfcache annotate -a root/cache/mycache -y params.yaml -i in.bcf -o out.bcf
 record), `must_contain_info_tag`, `required_tool_version`, `genome_build`
 ([reference](reference/configuration.md)).
 
-## Check success
+## Sequence C: separate containers
+
+Use VCFcache ≥0.7 for both stages. For Nextflow, start with the
+[executable demo](guides/nextflow.md#five-minute-nextflow-tutorial) in the matching
+checkout. Keep the existing annotation module and container. Use one recipe per
+annotation step; join by sample **and** recipe, never by arrival order.
+
+For other workflow engines, the contract is:
+
+```bash
+vcfcache lookup -a "$CACHE" -i sample.vcf.gz -o lookup --threads 8
+bcftools index -n lookup/misses.vcf.gz
+```
+
+- If positive, run the matching external recipe on the misses only. Return
+  standard INFO annotations, every record in order and the exact CSQ schema.
+  Run `vcfcache merge -d lookup -i annotated.vcf.gz -o complete.vcf.gz`.
+- If zero, skip the annotator. Run `vcfcache merge -d lookup -o complete.vcf.gz`.
+- Keep the entire private lookup directory intact. Never publish the misses.
+  Require a TBI, matching input/output counts in `complete.vcf.gz.statistics.json`
+  and a comparison with direct annotation before scaling up. Neither split
+  command probes the external annotator. Confirm versions and resources separately.
+- Do not use `vcfcache compare` on split JSON files. Never report a resumed
+  task as a timing measurement.
+
+## Check success for standalone annotation
 
 - Exit code 0; `out.bcf` and `out.bcf.csi` exist.
 - `stats/<input>_vcstats/.vcfcache_complete` exists.

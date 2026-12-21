@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## 0.7.0 (release candidate)
+
+Keep your existing annotation container in Nextflow. No cache migration or
+new runtime dependency is required for standalone use.
+
+- [Nextflow tutorial](https://julius-muller.github.io/vcfcache/guides/nextflow/)
+- PyPI: `python -m pip install --upgrade vcfcache==0.7.0`
+- Docker: `docker run --rm ghcr.io/julius-muller/vcfcache:0.7.0 demo`
+
 ### Added
 - v0.7: `lookup` and `merge` wrap an external INFO annotator without installing
   it alongside VCFcache. Portable state, indexed misses, stage statistics,

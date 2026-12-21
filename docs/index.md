@@ -17,6 +17,7 @@ from **4 hours to 19 minutes** with Ensembl VEP and from **47 to 6.8 minutes** w
 | Run without installing Python | [Docker demo and mounted files](guides/containers-hpc.md#docker) |
 | Try a complete example without downloading a database | [Five-minute tutorial](get-started/tutorial.md) |
 | Use a ready-made GRCh38 cache | [Ensembl VEP](get-started/quickstart.md) or [fastVEP](get-started/fastvep.md) |
+| Keep my annotation module in Nextflow | [Run lookup and merge in separate containers](guides/nextflow.md) |
 | Keep my plugins, tracks or custom command | [Build a cache for my pipeline](guides/own-pipeline.md) |
 | Reuse more variants from my population | [Add cohort sites](guides/cohort-cache.md) |
 | Decide whether caching is worthwhile | [Estimate the benefit and maintenance cost](guides/compatibility.md) |

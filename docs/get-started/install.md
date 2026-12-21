@@ -16,16 +16,18 @@ None of these includes VEP, fastVEP or their databases. For standalone annotatio
 recipe command must be runnable **where VCFcache runs**. A public cache supplies
 annotations, not the software for cache misses.
 
-**Testing separate containers?** The [Nextflow integration](../guides/nextflow.md)
-requires the 0.7 development checkout, not the 0.6.2 packages below. From that
-checkout, follow the Git installation steps after cloning, or build the image
-with `docker build --target final -f docker/Dockerfile.vcfcache -t vcfcache:split-test .`.
-Pass `--vcfcache_image vcfcache:split-test` to the Docker examples.
+**Already using Nextflow?** [Try the split workflow](../guides/nextflow.md).
+The CLI and image include lookup and merge. Get the DSL2 modules from the matching
+Git checkout; Nextflow is not installed with the Python package.
+
+!!! note "Testing the 0.7 release candidate?"
+    Until the release is published, use the [feature checkout](https://github.com/julius-muller/vcfcache/tree/feature/nextflow-split-annotation/integrations/nextflow)
+    and build the image locally. The package, image and tag commands below target the final release.
 
 ## Docker
 
 ```bash
-docker run --rm ghcr.io/julius-muller/vcfcache:0.6.2 demo
+docker run --rm ghcr.io/julius-muller/vcfcache:0.7.0 demo
 ```
 
 Docker pulls the [image](https://github.com/julius-muller/vcfcache/pkgs/container/vcfcache)
@@ -40,20 +42,20 @@ In a Linux shell with the [command-line tools](#command-line-tools) installed:
 ```bash
 python -m venv .venv
 source .venv/bin/activate
-python -m pip install vcfcache==0.6.2
+python -m pip install vcfcache==0.7.0
 vcfcache --version
 vcfcache demo
 ```
 
-Alternatively use `uv pip install vcfcache==0.6.2` inside the environment.
-For optional Parquet export, install `'vcfcache[parquet]==0.6.2'`.
+Alternatively use `uv pip install vcfcache==0.7.0` inside the environment.
+For optional Parquet export, install `'vcfcache[parquet]==0.7.0'`.
 [View on PyPI](https://pypi.org/project/vcfcache/).
 
 ## Apptainer
 
 ```bash
-apptainer pull vcfcache-0.6.2.sif docker://ghcr.io/julius-muller/vcfcache:0.6.2
-apptainer exec vcfcache-0.6.2.sif vcfcache demo
+apptainer pull vcfcache-0.7.0.sif docker://ghcr.io/julius-muller/vcfcache:0.7.0
+apptainer exec vcfcache-0.7.0.sif vcfcache demo
 ```
 
 Pull once on a node with network access. Reuse the SIF on workers.
@@ -61,10 +63,10 @@ Pull once on a node with network access. Reuse the SIF on workers.
 
 ## Git
 
-For a reproducible checkout, use the release tag. Omit `--branch v0.6.2` to develop on main.
+For a reproducible checkout, use the release tag. Omit `--branch v0.7.0` to develop on main.
 
 ```bash
-git clone --branch v0.6.2 https://github.com/julius-muller/vcfcache.git
+git clone --branch v0.7.0 https://github.com/julius-muller/vcfcache.git
 cd vcfcache
 python -m venv .venv
 source .venv/bin/activate

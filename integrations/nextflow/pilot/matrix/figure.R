@@ -1,9 +1,18 @@
 # Rscript --vanilla figure.R <directory with dev.tsv and prod.tsv>
 library(ggplot2)
 library(grid)
-out <- commandArgs(TRUE)[1]
+# Optional second argument: fresh output folder for the journal layout.
+args <- commandArgs(TRUE)
+stopifnot(length(args) %in% 1:2)
+input <- args[1]
+journal <- length(args) == 2
+out <- if (journal) args[2] else input
+if (journal) {
+  stopifnot(normalizePath(input) != normalizePath(out, mustWork = FALSE))
+  dir.create(out, recursive = TRUE, showWarnings = FALSE)
+}
 x <- do.call(rbind, lapply(c("dev","prod"),function(site)
-  read.delim(file.path(out,paste0(site,".tsv")),quote="",stringsAsFactors=FALSE)))
+  read.delim(file.path(input,paste0(site,".tsv")),quote="",stringsAsFactors=FALSE)))
 # No inferred times, no missing cells and no silently pooled technical repeats.
 stopifnot(nrow(x)==72, all(x$status=="PASS"), !anyNA(x),
           all(x$host!="sl-w5"), all(table(x$site,x$tool,x$assay)==3),
@@ -14,6 +23,33 @@ stopifnot(nrow(x)==72, all(x$status=="PASS"), !anyNA(x),
 for (g in split(x,list(x$sample,x$assay))) {
   stopifnot(nrow(g)==4, length(unique(g$input_sha256))==1,
             length(unique(g$site))==1,length(unique(g$records))==1)
+}
+if (journal) {
+  # Verify both cached arms independently before plotting this frozen dataset.
+  hgnc <- 0
+  for (i in seq_len(nrow(x))) {
+    counts <- jsonlite::fromJSON(x$comparison[i])
+    stopifnot(setequal(names(counts), c("C", "S")))
+    for (arm in counts) {
+      allowed <- c("INFO_order", "identical", if (x$tool[i]=="vep116") "HGNC_ID")
+      stopifnot(all(names(arm) %in% allowed), sum(unlist(arm)) == x$records[i])
+    }
+    hgnc <- hgnc + sum(counts$C$HGNC_ID)
+    stopifnot(identical(counts$C, counts$S))
+  }
+  totals <- aggregate(records ~ tool, x, sum)
+  stopifnot(hgnc == 1373, all(totals$records == 30344548))
+  batch <- read.delim(file.path(input, "paired.tsv"))
+  flows <- read.delim(file.path(input, "workflows.tsv"))
+  resume <- read.delim(file.path(input, "resume.tsv"))
+  stopifnot(all(table(batch$cluster,batch$sample)==1), nrow(batch)==18,
+            all(batch$records==batch$identical+batch$hgnc+batch$clin_order+batch$info_order),
+            all(tapply(batch$hgnc,batch$cluster,sum)==788),
+            all(table(flows$cluster,flows$arm)==1), nrow(flows)==4,
+            identical(flows$tasks,resume$total), identical(flows$cluster,resume$cluster),
+            identical(flows$arm,resume$arm))
+  print(reshape(flows[c("cluster","arm","elapsed_s")], idvar="cluster",
+                timevar="arm", direction="wide"))
 }
 x$tool <- factor(x$tool,c("fastvep","veprs","snpeff","vep116"),
                  c("fastVEP","vep-rs","SnpEff + SnpSift","Ensembl VEP"))
@@ -50,7 +86,7 @@ boxes <- data.frame(x=c(1,3,5,7,3,4.35,5.7),y=c(1,1,1,1,0,0,0),
 boxes <- subset(boxes,!is.na(colour))
 boxes$y[boxes$x %in% c(1,7)] <- .5
 links <- data.frame(x=c(1.6,1.6,3.6,3.6,4.95,6.3),xend=c(2.4,2.4,6.4,3.75,5.1,6.4),
-                    y=c(.5,.5,1,0,0,0),yend=c(1,0,.5,0,0,.5))
+                    y=c(.5,.5,1,0,0,0),yend=c(1,0,.62,0,0,.35))
 a <- ggplot() +
   geom_segment(data=links,aes(x=x,y=y,xend=xend,yend=yend),
     arrow=arrow(type="closed",length=unit(1.25,"mm")),colour=ink,linewidth=.38) +
@@ -95,6 +131,23 @@ savings <- function(z) {
 }
 d <- pointplot(savings(x),savings(tab),"D","Time saved per input in Nextflow",0,FALSE)+
   theme(legend.position="none")
+if (journal) {
+  family <- "Lato"
+  style <- theme(text=element_text(family=family, size=9), plot.tag=element_text(size=11),
+                 legend.margin=margin(0,0,0,0), panel.spacing=unit(4,"mm"))
+  b <- b + geom_text(data=transform(tab,value=speedup),
+    aes(y=pos+.435, label=sprintf("%.2f×",value)),size=2.35,
+    colour=ink, family=family, fontface="bold")
+  figures <- list(
+    Fig5_nextflow=list(panels=list(a+style,b+style),heights=c(39,91)),
+    FigS3_workflows=list(panels=list(cc+style+theme(legend.position="bottom"),d+style),
+                          heights=c(73,67)))
+  export <- normalizePath("benchmarks/ggplot2/export.R", mustWork=TRUE)
+  setwd(out)
+  # Do not present a two-page proof as the complete manuscript figure set.
+  source(export)
+  quit(save="no")
+}
 plots <- list(A=a,B=b,C=cc,D=d)
 heights <- c(1.55,2.85,2.4,2.4)
 for (fmt in c("pdf","png")) {

@@ -62,8 +62,7 @@ requires its own recipe and validation. Don't send the augmented table to merge.
 ## Independent validation handover
 
 1. Confirm local approval and run the [public demo](../../README.md) first.
-   Use the tested 0.7 checkout and build a local SIF. The published 0.6.2
-   image does not have lookup and merge.
+   Use VCFcache ≥0.7.0 in both stages, with the matching DSL2 checkout.
 2. Build the matching VEP 110 cache once. The hg19 1% blueprint is available via
    `vcfcache blueprint-init --doi 10.5281/zenodo.18190442 -o blueprints`.
    Confirm the assembly and use a **newly annotated** recipe directory.

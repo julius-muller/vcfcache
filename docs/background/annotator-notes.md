@@ -4,8 +4,8 @@
     vcfcache never edits an annotation. If an annotator does not give the same answer for a variant in
     every run, a cached and a direct run can differ in that field, just as two of the annotator's own
     runs can. INFO tags can also be listed in a different order. These are the cases we found in
-    Ensembl VEP 116.3, SnpEff 5.4c and fastVEP 0.5.0; everything else was identical in every one of
-    our cached runs.
+    Ensembl VEP 116.3, SnpEff 5.4c and fastVEP 0.5.0; check your own recipe with the
+    [output comparison guide](../guides/verify-output.md).
 
 ## Ensembl VEP: `HGNC_ID`
 
@@ -35,6 +35,14 @@ INFO column differs.
 With several sources, cached and direct fastVEP output can list the INFO tags in a different order.
 The tags and values are the same: with the tags sorted, every cached run in our benchmark matched the
 direct run.
+
+## SnpSift: preserve non-ASCII text
+
+Use the same UTF-8 locale when building the cache and running the annotator.
+In a Nextflow pilot, an older cache contained a question mark in place of
+an accented character in a ClinVar trait name. Both cached paths reproduced
+the stored text. This is a **value difference**, not an ordering difference:
+check the source, correct the build environment and rebuild before use.
 
 ## SnpEff: a transcript warning that depends on record order
 

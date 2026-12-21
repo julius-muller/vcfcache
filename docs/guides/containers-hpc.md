@@ -14,7 +14,7 @@ bcftools recipe, then annotates the bundled sample. Run the blocks in the same B
 ```bash
 mkdir vcfcache-example
 cd vcfcache-example
-IMAGE=ghcr.io/julius-muller/vcfcache:0.6.2
+IMAGE=ghcr.io/julius-muller/vcfcache:0.7.0
 vc() {
   docker run --rm --user "$(id -u):$(id -g)" \
     -v "$PWD:/work" -w /work -e VCFCACHE_DIR=/work/downloads \
@@ -57,7 +57,7 @@ vc list --inspect "$CACHE"
 - **Annotator in its own container with standalone annotate?** Run VCFcache on the host and use a wrapper as
   `annotation_tool_cmd`. The wrapper must pass stdin and stdout through, bind reference and
   report paths, and use the same image for the version check. For Docker use `-i` without `-t`.
-- **One image for the entire pipeline?** Extend `FROM ghcr.io/julius-muller/vcfcache:0.6.2`
+- **One image for the entire pipeline?** Extend `FROM ghcr.io/julius-muller/vcfcache:0.7.0`
   with your annotator. Keep the entry point. Set `IMAGE` to your derived image and mount any
   external data in the helper, for example `-v /data/vep:/data/vep:ro`. Use container paths
   in `params.yaml`. Keep the working directory writable.
@@ -73,7 +73,9 @@ vc annotate -a "$CACHE" -y params.yaml -i sample.bcf -o sample_annotated.bcf
 
 ## Apptainer / Singularity
 
-For annotation inside Apptainer use an image **including your annotator**, e.g.:
+For [split annotation](nextflow.md), use the stock image for lookup and merge
+and your existing image for the annotation step. For standalone `annotate`,
+use an image **including your annotator**, e.g.:
 
 ```bash
 apptainer exec --bind /data my-vcfcache-with-vep.sif \

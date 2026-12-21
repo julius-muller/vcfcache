@@ -1,7 +1,7 @@
 # Nextflow and separate containers
 
-**v0.7 development feature.** Use two VCFcache tasks around your existing annotation
-task. Each runs in its own image. For a single job, [standalone annotation](own-pipeline.md)
+**Keep your existing annotator image.** From v0.7, two VCFcache processes wrap
+your annotation module. You do not need a combined VCFcache + VEP image. For a single job, [standalone annotation](own-pipeline.md)
 can overlap lookup and annotation and avoids writing the portable handoff.
 
 ```text
@@ -11,6 +11,64 @@ sample + cache → lookup ┬─ indexed misses → existing VEP ─┐
 
 With no misses the workflow skips VEP. Only the complete sample goes to downstream
 processing. VEP statistics, if enabled, describe the misses alone.
+
+## Five-minute Nextflow tutorial
+
+Use Bash with the [Git installation](../get-started/install.md#git) activated,
+bcftools, bgzip, tabix and Nextflow (tested with 25.10.2 and Java 21).
+Start at the repository root. The CLI and container do not install the DSL2
+examples. This tiny test uses bundled records and bcftools in place of VEP.
+
+```bash
+NF="$PWD/integrations/nextflow"
+mkdir nf-check
+cd nf-check
+bash "$NF/examples/demo/prepare.sh" fixtures
+nextflow run "$NF/examples/demo" -with-trace first.tsv
+bash "$NF/examples/demo/verify.sh" fixtures results first.tsv
+```
+
+You should see seven records in the mixed sample (one hit, six misses)
+and one in the all-hit sample. The external process runs **once**, for the
+mixed sample only. The verification script compares both merged outputs with
+standalone VCFcache. Check the statistics in `results/mixed.identifiers.lookup.json`.
+
+```bash
+nextflow run "$NF/examples/demo" -resume -with-trace resumed.tsv
+grep -c CACHED resumed.tsv  # 5: two lookups, one annotation and two merges
+```
+
+These are two different kinds of reuse. VCFcache reuses allele annotations
+across **different samples**. Nextflow's `-resume` reuses **unchanged tasks**
+from an earlier execution. The first run above needs no task cache.
+
+### Use containers
+
+After preparing the fixtures on the host, choose one of the following.
+The two images must be accessible to your workers. When testing before a
+release, build the local image as in the
+[checkout instructions](https://github.com/julius-muller/vcfcache/tree/main/integrations/nextflow)
+and override `--vcfcache_image`.
+
+=== "Docker"
+
+    ```bash
+    nextflow run "$NF/examples/demo" -profile docker \
+      --outdir docker-results -with-trace docker.tsv
+    bash "$NF/examples/demo/verify.sh" fixtures docker-results docker.tsv
+    ```
+
+=== "Apptainer"
+
+    ```bash
+    apptainer pull vcfcache.sif docker://ghcr.io/julius-muller/vcfcache:0.7.0
+    nextflow run "$NF/examples/demo" -profile apptainer \
+      --vcfcache_image "$PWD/vcfcache.sif" --outdir hpc-results -with-trace hpc.tsv
+    bash "$NF/examples/demo/verify.sh" fixtures hpc-results hpc.tsv
+    ```
+
+For offline clusters, stage the bcftools image too and set the
+`EXTERNAL_ANNOTATOR` container to its SIF path in your site configuration.
 
 ## Try it without Nextflow
 
@@ -31,10 +89,10 @@ vcfcache merge -d lookup -i external.vcf.gz -o complete.vcf.gz --threads 2
 diff -u cached.records <(bcftools view -H complete.vcf.gz)
 ```
 
-For zero misses, omit both the annotation task and `-i`:
+For a **different lookup with zero misses**, omit both the annotation task and `-i`:
 
 ```bash
-vcfcache merge -d lookup -o complete.bcf
+vcfcache merge -d all-hit-lookup -o complete.bcf
 ```
 
 ## Handoff contract
@@ -71,13 +129,40 @@ vcfcache merge -d lookup -o complete.bcf
   or wall time around the complete workflow. These JSON files are not standalone
   `vcfcache compare` directories.
 
-## Nextflow
+## Connect your VEP module
 
 The [DSL2 examples and tests](https://github.com/julius-muller/vcfcache/tree/main/integrations/nextflow)
 include a small offline example, an nf-core VEP subworkflow and wiring for
 [a VEP-first pipeline](https://github.com/julius-muller/vcfcache/tree/main/integrations/nextflow/examples/dkfz).
-On a development checkout use `integrations/nextflow/` on that branch.
-Nextflow is **not** a Python dependency.
+These are local components, not an upstream nf-core release.
+
+For an existing workflow, connect the `misses` channel from `VCFCACHE_ROUTE`
+to your module. Pass its annotated records and the unchanged `waiting` and
+`bypass` channels to `VCFCACHE_RESTORE`. Publish only the merged sample.
+The VEP subworkflow handles the pinned nf-core module's separate VCF and TBI
+channels for you.
+
+To try the supplied VEP example, replace the paths below. **Two caches are
+required:** `--cache` points to the VCFcache recipe, `--vep_cache` to Ensembl's
+directory containing `homo_sapiens/`. This example assumes a GRCh38 recipe
+built for VEP 116.3 with exactly the flags shown, not the public quick-start
+recipe. Use the same references, plugin data and flags in both runs.
+
+```bash
+args=(--id example --recipe vep116 --input /data/example.vcf.gz
+      --cache /data/sites/cache/vep116 --vep_cache /data/vep
+      --assembly GRCh38 --release 116 --fasta /data/GRCh38.fa
+      --vep_args='--everything --no_escape')
+nextflow run "$NF/examples/vep" -profile docker "${args[@]}" \
+  --use_vcfcache false --outdir direct -with-trace direct.tsv
+nextflow run "$NF/examples/vep" -profile docker "${args[@]}" \
+  --use_vcfcache true --outdir complete -with-trace complete.tsv
+```
+
+Check the indexed outputs in `direct/` and `complete/` against one another
+with the [verification guide](verify-output.md), including the exact CSQ
+header, genotypes and record order. If your pipeline adds nonstandard
+columns after VEP, keep that step downstream of merge.
 
 Use `[meta, sample, index, cache]` with a unique `[meta.id, meta.recipe]` per
 invocation. Keep that key intact through VEP. Results join by key, not arrival
@@ -85,7 +170,10 @@ order. Use different recipe IDs and caches for different plugin combinations.
 The examples publish only final outputs and statistics, not hits or annotated misses.
 Use the same work directory and `-resume` after an interrupted run.
 
-### Moving to a cluster
+## Moving to Slurm
+
+Use your existing Slurm profile with the appropriate queue, CPU and memory
+requests for each process. The Apptainer profile alone does not submit jobs.
 
 1. Start with one sample and your usual VEP flags, image, references and CPU
    allocation. Compare direct VEP with the **merged** output, including CSQ,

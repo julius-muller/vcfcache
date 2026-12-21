@@ -2,7 +2,7 @@
 
 This is a site-specific validation of the v0.7 candidate, separate from the
 [cohort study](../../../../benchmarks/README.md) and [shared-storage pilot](../rust/README.md).
-It does not modify the paper. Do **not** infer a Nextflow advantage from a
+Do **not** infer a Nextflow advantage from a
 comparison of cached versus direct annotation.
 
 - Six different evaluation genomes (3 KPGP, 3 SGDP) including the high-miss
@@ -85,3 +85,33 @@ Only aggregate job evidence is retrieved; no VCFs. When all 72 triplets
 pass, R/ggplot2 writes paired data, medians, a standalone supplement,
 and combined and individual PDF and 600 dpi PNG panels. The two site
 TSVs are sufficient to rerender offline with `Rscript figure.R <directory>`.
+## Offline review of the December candidate
+
+From the repository root, render to a fresh directory with R, ggplot2,
+jsonlite and Lato. No cluster, external data or annotation software is needed.
+
+```bash
+Rscript --vanilla integrations/nextflow/pilot/matrix/figure.R \
+  integrations/nextflow/pilot/matrix/evidence review-nextflow
+```
+
+[dev.tsv](evidence/dev.tsv) and [prod.tsv](evidence/prod.tsv) contain the
+72 accepted triplets, including task durations in seconds and comparison
+counts by arm. The other three files describe the separate [Slurm batch](../batch/):
+[paired](evidence/paired.tsv) has execution seconds by stage, [workflows](evidence/workflows.tsv)
+has end-to-end times and [resume](evidence/resume.tsv) has original reuse counts.
+Do not add task times to estimate elapsed batch time: samples ran concurrently.
+
+| Median paired D/C (n=6) | Panel | Exome subset | Genome | Genome C/S |
+|---|---:|---:|---:|---:|
+| Ensembl VEP | 1.56× | 2.58× | 9.89× | 1.05× |
+| SnpEff + SnpSift | 1.10× | 2.00× | 6.49× | 1.06× |
+| vep-rs | 0.90× | 2.71× | 5.48× | 1.06× |
+| fastVEP | 0.68× | 2.55× | 1.95× | 1.18× |
+
+Caching reduced elapsed time for 48/48 exome and genome comparisons
+and 14/24 panels. Standalone caching was faster than split caching in
+64/72 comparisons. Per recipe and cached path we checked 30,344,548 records
+across the overlapping inputs. Only Ensembl VEP had annotation value
+differences: 1,373 records per path with HGNC_ID differences. INFO order
+changes are tabulated separately.
