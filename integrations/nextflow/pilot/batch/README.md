@@ -141,3 +141,28 @@ It writes a fresh audit directory and returns failure on an unsuccessful resume.
 - `Supplement.md`, `S_NF` figures, summary tables and `Release-readiness.md`
   are standalone review material. No automatic edits to the manuscript,
   release, merge, or external submission.
+## Follow-up resume audit (21 December 2026)
+
+[resume-audit.sh](resume-audit.sh) is a dev-only diagnostic on the retained
+batch. Run from the same staged directory on a separate coordinator, e.g.:
+
+```bash
+sbatch -p benchmark --exclusive -N1 -w dev-sl-w6 -c4 -t 01:20:00 \
+  -o log/audit-%j.txt integrations/nextflow/pilot/batch/resume-audit.sh 169 default
+```
+
+- `default` (299) and `frozen` (369) use the first 12 Mb of chr1 in all nine
+  inputs. They run direct and split workflows from scratch, then resume both.
+- `full` (300) repeats only the 27 split tasks on the original nine inputs
+  using the frozen profile. It compares with the retained original direct
+  outputs and checks those original direct traces; it does not retime VEP
+  on all variants. The full and small checks are outside the timing study.
+- In the default small control, all nine output pairs passed comparison,
+  but only 1/9 direct and 21/27 split tasks were reused. The Nextflow hash
+  dumps show different file-input hashes at unchanged VCF paths for eight
+  direct VEP and three miss VEP tasks; the three corresponding merges also
+  reran. This does not isolate a particular filesystem or timestamp cause.
+- For each attempt, inspect `recheck-<job>/<small|full>/log/`. Require
+  `OUTPUTS_VALIDATED` for record comparisons and `PASS` for full reuse.
+  Keep hash dumps private; they include paths and task configuration.
+  Never enable timestamp-independent hashing by default.
