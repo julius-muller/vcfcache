@@ -27,6 +27,10 @@ new runtime dependency is required for standalone use.
   multi-sample Slurm example, resume and failure-recovery tests, and a
   [VEP-first integration checklist](integrations/nextflow/examples/dkfz/README.md).
   Custom-column ANNOVAR remains downstream, outside the cached step.
+- Supplied DSL2 modules require Nextflow ≥25.04. A single-recipe example
+  restores original metadata before downstream joins. Older workflows can
+  call the CLI directly. The [0.7.x handoff contract](docs/guides/nextflow.md#stable-interface-for-07x)
+  includes backward reading of earlier schema-1 bundles in this series.
 
 ## 0.6.2 (2026-12-15)
 

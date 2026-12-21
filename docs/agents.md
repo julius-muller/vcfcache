@@ -50,8 +50,12 @@ record), `must_contain_info_tag`, `required_tool_version`, `genome_build`
 
 Use VCFcache ≥0.7 for both stages. For Nextflow, start with the
 [executable demo](guides/nextflow.md#five-minute-nextflow-tutorial) in the matching
-checkout. Keep the existing annotation module and container. Use one recipe per
-annotation step; join by sample **and** recipe, never by arrival order.
+checkout. The supplied DSL2 modules require Nextflow ≥25.04. For older
+pipelines use local modules with the [0.7.x handoff](guides/nextflow.md#stable-interface-for-07x).
+Keep the existing annotation module and container. Join by sample **and**
+recipe, never by arrival order. In a single-recipe workflow keep the original
+metadata or restore it before joining with unaffected channels. Adding a key
+to only one side of a metadata join can silently drop samples.
 
 For other workflow engines, the contract is:
 

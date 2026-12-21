@@ -7,13 +7,31 @@ Keep the existing `ensemblorg/ensembl-vep:release_110.1` image and flags
 (`--everything --offline --force_overwrite --no_stats --no_escape`, VCF output).
 A GRCh37 blueprint does not pin the recipe. Check contig naming as well.
 
+## Nextflow 23.10.1 or local modules
+
+Keep the original `meta` throughout for one recipe per run. Use your own
+processes around the [stable v0.7 CLI and directory contract](../../../../docs/guides/nextflow.md#stable-interface-for-07x).
+The CLI has no Nextflow dependency. Stage the whole lookup directory, send
+only its indexed misses to VEP and skip VEP on zero misses. Join each
+result back to the right lookup using a unique sample key, rejecting missing
+and duplicate results. Only the complete output replaces the old VEP result.
+
+## Using the supplied modules (Nextflow ≥25.04)
+
+**Do not pass enriched metadata into downstream joins.** The original
+tumour BAM and raw VCF channels still carry the original map. Adding a
+`recipe` field changes the key and can silently drop samples. This example
+keeps it internal and restores the exact original map on both the mixed
+and all-hit paths. It requires unique `meta.id` values and one recipe per
+run. Keep the composite key instead when running multiple recipes per ID.
+
 Copy the VCFcache modules and routing subworkflow into the same relative
 locations in your pipeline. Keep its existing VEP include, resources and
 plugin tuples (including `[[], []]` for disabled pairs). Use a single value
 for each shared resource, not a second sample queue. Example for one recipe:
 
 ```groovy
-include { VCFCACHE_ROUTE; VCFCACHE_RESTORE } from './subworkflows/routing'
+include { VCFCACHE_ROUTE; VCFCACHE_RESTORE; VCFCACHE_ORIGINAL_META } from './subworkflows/routing'
 
 workflow {
     if (params.use_vcfcache) {
@@ -31,7 +49,8 @@ workflow {
     vep_output = ENSEMBLVEP_VEP.out.vcf  // [meta, *.vep.vcf.gz, *.tbi]
     if (params.use_vcfcache) {
         VCFCACHE_RESTORE(VCFCACHE_ROUTE.out.waiting, VCFCACHE_ROUTE.out.bypass, vep_output)
-        complete = VCFCACHE_RESTORE.out.vcf
+        VCFCACHE_ORIGINAL_META(samples, VCFCACHE_RESTORE.out.vcf)
+        complete = VCFCACHE_ORIGINAL_META.out.vcf
     } else {
         complete = vep_output
     }
@@ -47,7 +66,8 @@ from [nextflow.config](../../nextflow.config). The public nf-core module takes
 custom files, not a TBI, in its third tuple slot; don't substitute it here.
 
 **First check:** run one approved sample with and without caching, compare the
-complete records, CSQ header and downstream parsing, then test all hits and
+complete records, CSQ header and downstream parsing. Check the sample count
+and metadata after each downstream join, then test all hits and
 `-resume`. Use different caches if SNVs and indels select different CADD or
 SpliceAI inputs. Measure actual pre-filter hit rates; do not assume germline rates
 for private somatic variants. Share only aggregate results.
@@ -62,7 +82,7 @@ requires its own recipe and validation. Don't send the augmented table to merge.
 ## Independent validation handover
 
 1. Confirm local approval and run the [public demo](../../README.md) first.
-   Use VCFcache ≥0.7.0 in both stages, with the matching DSL2 checkout.
+   Use VCFcache ≥0.7.0 in both stages, with either local modules or a matching DSL2 checkout.
 2. Build the matching VEP 110 cache once. The hg19 1% blueprint is available via
    `vcfcache blueprint-init --doi 10.5281/zenodo.18190442 -o blueprints`.
    Confirm the assembly and use a **newly annotated** recipe directory.

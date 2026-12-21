@@ -42,3 +42,20 @@ workflow VCFCACHE_RESTORE {
     vcf = VCFCACHE_MERGE.out.vcf
     stats = VCFCACHE_MERGE.out.stats
 }
+
+// Single recipe only: put the caller's exact metadata back on the VCF tuple.
+// Never strip recipe globally: the original map may itself have a recipe key.
+workflow VCFCACHE_ORIGINAL_META {
+    take:
+    samples    // [original meta, sample, index], unique meta.id
+    merged     // VCFCACHE_RESTORE.out.vcf
+
+    main:
+    originals = samples.map { meta, sample, idx -> tuple(meta.id, meta) }
+    complete = merged.map { meta, vcf, tbi -> tuple(meta.id, vcf, tbi) }
+        .join(originals, failOnDuplicate: true, failOnMismatch: true)
+        .map { id, vcf, tbi, meta -> tuple(meta, vcf, tbi) }
+
+    emit:
+    vcf = complete
+}

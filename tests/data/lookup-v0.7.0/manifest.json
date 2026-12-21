@@ -1,0 +1,30 @@
+{
+  "files": {
+    "misses.vcf.gz": "6f4834e5a1260b925276aa7e6af1dbd3c4c3e84b092be43aba3c3502b9e3b4f2",
+    "misses.vcf.gz.tbi": "3456622a082999e6feee56d4cc9b697f0f3afb5bd00a27d8e77b45733d4dea47",
+    "state/shard-0/hits.bcf": "7a3190844bb37b885b07f5d303b9b89e893ab09a7c6d28fdd1b3c9ec41d9a32b",
+    "state/shard-0/hits.bcf.csi": "ac9f7f236b5667a83031c229f99f27a3d70014dbbc5c6440c52840fea64046a7",
+    "state/shard-0/regions.bed": "813fc6382809aac3baa8ca754cfc1ef78db8571baf4eca72a4bb0edb31008a18"
+  },
+  "format": "vcf.gz",
+  "genome_build": "GRCh37",
+  "info": {
+    "CSQ": [
+      ".",
+      "String",
+      "##INFO=<ID=CSQ,Number=.,Type=String,Description=\"Format: Allele|Gene\">"
+    ]
+  },
+  "input_info": {},
+  "input_variants": 2,
+  "miss_identity": "9658611df1a6e106a03481e995d66b504d234306d6111cdb5a3f1a4ec8d8b3c9",
+  "missing_variants": 1,
+  "recipe_sha256": "18058c58e55ac692513ee172c23542875d514386656c036e675099a9c2771736",
+  "required_tool_version": "110.1",
+  "schema": 1,
+  "shards": [
+    "plain"
+  ],
+  "tag": "CSQ",
+  "vcfcache": "0.7.0"
+}

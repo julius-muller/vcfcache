@@ -10,6 +10,15 @@ cached and direct workflows separately from standalone overhead.
 For the VEP 116 timing comparison, see the [single-input pilot](pilot/README.md)
 and [multi-input Slurm workflow](pilot/batch/README.md).
 
+## Nextflow versions
+
+The supplied DSL2 modules require **Nextflow ≥25.04** (tested on 25.10.2,
+Java 21). They use [eval outputs](https://docs.seqera.io/nextflow/process#eval-output-eval)
+and [topic channels](https://docs.seqera.io/nextflow/reference/channel#topic).
+For older pipelines such as 23.10.1, keep local modules and call the
+[stable v0.7 CLI](../../docs/guides/nextflow.md#stable-interface-for-07x)
+directly. The CLI itself does not depend on Nextflow.
+
 ## Five-minute smoke test
 
 From the repository root with this branch installed in an active virtual environment,
@@ -90,6 +99,12 @@ and headers before production. No sample-level reports are generated.
   `bypass` and returned `[meta, VCF/BCF, index or []]` channels. Keep
   `meta.id` and `meta.recipe` unique together. Use filename-safe IDs and distinct
   output prefixes. The join fails on unmatched or duplicate keys.
+- If you add `meta.recipe` for one recipe per run, use
+  `VCFCACHE_ORIGINAL_META(samples, VCFCACHE_RESTORE.out.vcf)` before
+  joining the output with channels keyed on the original metadata.
+  This helper takes the original `[meta, sample, index]` channel and requires
+  unique sample IDs. See the [single-recipe example](examples/dkfz/README.md).
+  Do not drop recipe keys when multiple recipes share an ID.
 - [VCFCACHE_MERGE](modules/vcfcache/merge/main.nf) takes
   `[meta, lookup, annotated or []]` and emits `vcf` (meta, VCF.gz, TBI) and
   `stats` (meta, lookup JSON, merge JSON). Set `task.ext.prefix` for naming

@@ -3,6 +3,8 @@
 import json
 import logging
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -131,3 +133,89 @@ def test_wrong_external_results_and_state(tmp_path):
     with pytest.raises(ValueError, match="integrity"):
         merge(root, tmp_path / "external.vcf")
     assert not list(tmp_path.glob("out.*"))
+
+
+def split_cli(*args):
+    subprocess.run([sys.executable, "-m", "vcfcache.cli", *args], check=True)
+
+
+def test_merge_frozen_070_lookup(tmp_path):
+    """Read an actual schema-1 handoff from 0.7.0; never regenerate it in tests."""
+    bundle = Path(__file__).parent / "data" / "lookup-v0.7.0"
+    annotated = tmp_path / "external.vcf"
+    annotated.write_text(
+        "##fileformat=VCFv4.2\n##contig=<ID=1,length=1000>\n"
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        '##INFO=<ID=CSQ,Number=.,Type=String,Description="Format: Allele|Gene">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tSAMPLE\n"
+        "1\t20\t.\tT\tC\t60\tPASS\tCSQ=C|MISS\tGT\t1/1\n"
+    )
+    out = tmp_path / "sample.vcf.gz"
+    split_cli(
+        "merge",
+        "--lookup",
+        bundle,
+        "--input",
+        annotated,
+        "--output",
+        out,
+        "--threads",
+        "2",
+        "--tool-version",
+        "110.1",
+        "--quiet",
+    )
+    assert Path(str(out) + ".tbi").is_file()
+    assert records(out).splitlines() == [
+        b"1\t10\t.\tA\tG\t50\tPASS\tCSQ=G|HIT\tGT\t0/1",
+        b"1\t20\t.\tT\tC\t60\tPASS\tCSQ=C|MISS\tGT\t1/1",
+    ]
+    info = json.loads(Path(str(out) + ".statistics.json").read_text())
+    assert info["hits"] == info["missing_variants"] == 1
+    assert info["hit_rate"] == 0.5
+    assert info["input_variants"] == info["output_variants"] == 2
+    assert info["reported_tool_version"] == info["required_tool_version"] == "110.1"
+    assert info["merge_seconds"] >= 0
+
+
+def test_07_cli_lookup_and_bypass(tmp_path):
+    row = ROWS[0]
+    directory = cache(
+        tmp_path, [row.replace("\t.\tGT:", "\tCSQ=test\tGT:")], CSQ, "CSQ"
+    )
+    sample = bcf(tmp_path, "sample", [row], RAW)
+    bundle = tmp_path / "handoff"
+    split_cli(
+        "lookup",
+        "--cache",
+        directory,
+        "--input",
+        sample,
+        "--output",
+        bundle,
+        "--threads",
+        "2",
+        "-q",
+    )
+    manifest = json.loads((bundle / "manifest.json").read_text())
+    assert manifest["schema"] == 1
+    assert manifest["format"] == "vcf.gz"
+    assert manifest["missing_variants"] == 0
+    assert manifest["input_variants"] == 1
+    assert (bundle / "state").is_dir()
+    assert (bundle / "misses.vcf.gz.tbi").is_file()
+    assert preserving.count("bcftools", bundle / "misses.vcf.gz") == 0
+    stats = json.loads((bundle / "statistics.json").read_text())
+    assert stats["hits"] == stats["input_variants"] == 1
+    assert stats["missing_variants"] == 0 and stats["hit_rate"] == 1
+    assert stats["lookup_seconds"] >= 0
+    out = tmp_path / "complete.bcf"
+    split_cli("merge", "-d", bundle, "-o", out, "-q")
+    assert Path(str(out) + ".csi").is_file()
+    assert b"CSQ=test" in records(out)
+
+    manifest["schema"] = 999
+    (bundle / "manifest.json").write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match="Unsupported lookup schema"):
+        merge(bundle)
+    assert not (tmp_path / "out.bcf").exists()

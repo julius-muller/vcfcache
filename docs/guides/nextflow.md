@@ -12,6 +12,18 @@ sample + cache → lookup ┬─ indexed misses → existing VEP ─┐
 With no misses the workflow skips VEP. Only the complete sample goes to downstream
 processing. VEP statistics, if enabled, describe the misses alone.
 
+## Which Nextflow version?
+
+The supplied DSL2 modules require **Nextflow ≥25.04**. They use
+[eval outputs](https://docs.seqera.io/nextflow/process#eval-output-eval)
+(introduced in 24.04) and [topic channels](https://docs.seqera.io/nextflow/reference/channel#topic)
+(stable in 25.04). We tested 25.10.2 with Java 21.
+
+**Older workflow, e.g. 23.10.1?** Keep your local processes and call the
+[split CLI](#try-it-without-nextflow) directly. Neither command depends on
+Nextflow or requires `eval` or `topic:`. For one recipe per run, keep the
+original metadata unchanged throughout.
+
 ## Five-minute Nextflow tutorial
 
 Use Bash with the [Git installation](../get-started/install.md#git) activated,
@@ -95,6 +107,21 @@ For a **different lookup with zero misses**, omit both the annotation task and `
 vcfcache merge -d all-hit-lookup -o complete.bcf
 ```
 
+## Stable interface for 0.7.x
+
+Across 0.7.x patch releases, we will preserve the documented `lookup` and
+`merge` flags, defaults, handoff names below and zero-miss behaviour.
+Newer 0.7.x merges will read intact schema-1 bundles written by earlier
+0.7.x lookups. Pin both stages to the same release where possible; this
+is not a promise that an older reader can read a newer bundle.
+
+Use `statistics.json` for `input_variants`, `missing_variants`, `hits`,
+`hit_rate` and `lookup_seconds`. Merge statistics include the same counts
+and rate, plus `output_variants` and `merge_seconds` instead of lookup time.
+Ignore additional JSON fields. Keep `manifest.json` and `state/` intact;
+do not parse shard files or rely on their internal layout. An unsupported
+schema fails before publishing output.
+
 ## Handoff contract
 
 | Stage | What to provide | What to keep |
@@ -166,7 +193,12 @@ columns after VEP, keep that step downstream of merge.
 
 Use `[meta, sample, index, cache]` with a unique `[meta.id, meta.recipe]` per
 invocation. Keep that key intact through VEP. Results join by key, not arrival
-order. Use different recipe IDs and caches for different plugin combinations.
+order. If you added `recipe` to an existing metadata map, joining it later
+with the original map can silently drop samples. For one recipe and unique
+sample IDs use `VCFCACHE_ORIGINAL_META(samples, VCFCACHE_RESTORE.out.vcf)`
+with the original `[meta, sample, index]` channel, then join its `out.vcf`
+downstream. For multiple recipes retain the composite key.
+Use different recipe IDs and caches for different plugin combinations.
 The examples publish only final outputs and statistics, not hits or annotated misses.
 Use the same work directory and `-resume` after an interrupted run.
 

@@ -9,6 +9,10 @@ nextflow_pipeline {
             assert workflow.trace.tasks().size() == 5
             assert workflow.stdout.any { it.startsWith("Complete: allhits") }
             assert workflow.stdout.any { it.startsWith("Complete: mixed") }
+            assert workflow.stdout.findAll { it.startsWith("Rejoined:") }.sort() == [
+                "Rejoined: allhits -> allhits.vcf.gz",
+                "Rejoined: mixed -> mixed.vcf.gz"
+            ]
         }
     }
 
