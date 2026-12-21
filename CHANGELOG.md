@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
-## 0.7.0 (release candidate)
+## 0.7.0 (2026-12-21)
 
 Keep your existing annotation container in Nextflow. No cache migration or
 new runtime dependency is required for standalone use.
@@ -21,15 +21,15 @@ new runtime dependency is required for standalone use.
   it alongside VCFcache. Portable state, indexed misses, stage statistics,
   order/FORMAT and CSQ schema checks, and an all-hit bypass. No cache migration.
 - Nextflow DSL2 modules, VEP subworkflow and synthetic examples in
-  [integrations/nextflow](integrations/nextflow/README.md). Standalone `annotate`
+  [integrations/nextflow](https://github.com/julius-muller/vcfcache/blob/v0.7.0/integrations/nextflow/README.md). Standalone `annotate`
   retains its parallel streaming path and remains the simplest single-process option.
-- Separate-container [VEP validation and timing harness](integrations/nextflow/pilot/README.md),
+- Separate-container [VEP validation and timing harness](https://github.com/julius-muller/vcfcache/blob/v0.7.0/integrations/nextflow/pilot/README.md),
   multi-sample Slurm example, resume and failure-recovery tests, and a
-  [VEP-first integration checklist](integrations/nextflow/examples/dkfz/README.md).
+  [VEP-first integration checklist](https://github.com/julius-muller/vcfcache/blob/v0.7.0/integrations/nextflow/examples/dkfz/README.md).
   Custom-column ANNOVAR remains downstream, outside the cached step.
 - Supplied DSL2 modules require Nextflow ≥25.04. A single-recipe example
   restores original metadata before downstream joins. Older workflows can
-  call the CLI directly. The [0.7.x handoff contract](docs/guides/nextflow.md#stable-interface-for-07x)
+  call the CLI directly. The [0.7.x handoff contract](https://julius-muller.github.io/vcfcache/guides/nextflow/#stable-interface-for-07x)
   includes backward reading of earlier schema-1 bundles in this series.
 
 ## 0.6.2 (2026-12-15)

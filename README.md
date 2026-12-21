@@ -51,7 +51,7 @@ Choose a cache that matches your genome build, annotator, version and data sourc
 You still need your annotator for cache misses.
 
 **Using Nextflow?** Keep your existing annotator container and wrap it with
-`vcfcache lookup` and `vcfcache merge`. [Tutorial and DSL2 modules](integrations/nextflow/README.md).
+`vcfcache lookup` and `vcfcache merge`. [Tutorial and DSL2 modules](https://github.com/julius-muller/vcfcache/tree/v0.7.0/integrations/nextflow).
 
 - **[Ensembl VEP 116.3](https://julius-muller.github.io/vcfcache/get-started/quickstart/)** — GRCh38, `--everything --hgvsg`.
 - **[fastVEP 0.5.0](https://julius-muller.github.io/vcfcache/get-started/fastvep/)** — GRCh38, core consequences and HGVS.

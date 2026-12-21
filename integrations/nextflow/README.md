@@ -42,7 +42,7 @@ Skip Docker commands for a local-only run. The demo builds the tutorial cache,
 uses a separate bcftools process and compares both complete outputs to standalone
 annotation. Expect one mixed sample (1/7 hits), one all-hit (1/1), **one**
 external annotation task and five cached tasks on resume. The examples default to
-the 0.7.0 image; use the local build when testing a candidate before publication.
+the 0.7.0 image; omit the image override to use the published build.
 
 For Apptainer, build a SIF from the local Docker image on a machine with both tools,
 then provide its absolute path on shared storage. Allow the external bcftools image
@@ -149,4 +149,4 @@ nf-test fixtures are a starting point. Before submission, pin a published
 VCFcache environment, port the synthetic data to a public test fixture, and
 run the target repository's lint, module and subworkflow tests for each
 supported profile. Exclude site settings, patient data and licensed ANNOVAR
-assets. No upstream submission is part of this release candidate.
+assets. No upstream submission is part of this release.

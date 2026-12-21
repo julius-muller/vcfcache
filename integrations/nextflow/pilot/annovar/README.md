@@ -31,7 +31,7 @@ fixed order, on a workstation, without Slurm or containers.
 
 ## Reproduce
 
-Use the development branch in an active environment, Perl, bcftools (tested
+Use the v0.7.0 checkout in an active environment, Perl, bcftools (tested
 1.22), Nextflow (25.10.2), Java 21 and GNU core utilities. Supply the original
 VCF.gz + TBI and lookup misses VCF.gz + TBI for a mixed case, both indexed.
 Use absolute paths without spaces. Start at the repository root:

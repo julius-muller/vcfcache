@@ -20,10 +20,6 @@ annotations, not the software for cache misses.
 The CLI and image include lookup and merge. Get the DSL2 modules from the matching
 Git checkout; Nextflow is not installed with the Python package.
 
-!!! note "Testing the 0.7 release candidate?"
-    Until the release is published, use the [feature checkout](https://github.com/julius-muller/vcfcache/tree/feature/nextflow-split-annotation/integrations/nextflow)
-    and build the image locally. The package, image and tag commands below target the final release.
-
 ## Docker
 
 ```bash

@@ -57,8 +57,7 @@ from an earlier execution. The first run above needs no task cache.
 ### Use containers
 
 After preparing the fixtures on the host, choose one of the following.
-The two images must be accessible to your workers. When testing before a
-release, build the local image as in the
+The two images must be accessible to your workers. To build a local image instead, follow the
 [checkout instructions](https://github.com/julius-muller/vcfcache/tree/main/integrations/nextflow)
 and override `--vcfcache_image`.
 
