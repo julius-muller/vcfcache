@@ -12,6 +12,14 @@ sample + cache → lookup ┬─ indexed misses → existing VEP ─┐
 With no misses the workflow skips VEP. Only the complete sample goes to downstream
 processing. VEP statistics, if enabled, describe the misses alone.
 
+**Contig names (development version, after 0.7.0).** If nonempty input and
+cache share no contigs with records, lookup stops before launching the annotator.
+With partial overlap, the routing subworkflow shows a warning for likely naming
+differences such as `1` vs `chr1`. The lookup statistics include `contig_warning`
+when present. No labels are changed. With the **0.7.0 image**, check
+[names and assembly](compatibility.md#prepare-input) yourself: a mismatch can
+send every record to the annotator.
+
 ## Which Nextflow version?
 
 The supplied DSL2 modules require **Nextflow ≥25.04**. They use

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Fixed
+- Split `lookup` now stops like cached `annotate` if nonempty input and cache
+  have no occupied contigs in common. Both warn on partial naming mismatches
+  (including `chr1` vs `1` and `chrM` vs `MT`) without renaming records.
+  The Nextflow routing subworkflow also shows the warning in the workflow log.
+
 ## 0.7.0 (2026-12-21)
 
 Keep your existing annotation container in Nextflow. No cache migration or

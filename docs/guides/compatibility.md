@@ -26,6 +26,11 @@ bcftools index -s sample.bcf
 
 Check reference metadata separately. Renaming `1` to `chr1` is not a genome-build conversion.
 VCFcache checks the two declared builds and contig overlap, not the underlying reference sequence.
+Compare `bcftools index -s sample.bcf` with `bcftools index -s path/to/cache/vcfcache_annotated.bcf`.
+Only contigs with records count. For a naming difference on a confirmed matching assembly,
+consider renaming a **copy** of the blueprint sites with `bcftools annotate --rename-chrs`
+before initializing a new blueprint and building the cache. Check mitochondrial labels
+(`chrM` vs `MT`) separately. This keeps the original samples unchanged.
 
 ## When to rebuild
 

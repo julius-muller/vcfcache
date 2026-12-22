@@ -50,6 +50,82 @@ def merge(root, source=None, suffix="bcf", version="110"):
     return target
 
 
+@pytest.mark.parametrize("standalone", [False, True])
+@pytest.mark.parametrize("partial", [False, True])
+def test_contig_mismatch_before_routing(tmp_path, caplog, standalone, partial):
+    # Both headers declare chr2, but only the partial case has a record there.
+    header = HEADER.replace(
+        "##contig=<ID=chr1,length=1000>",
+        "##contig=<ID=chr1,length=1000>\n##contig=<ID=chr2,length=1000>",
+    )
+    first = ROWS[0]
+    second = first.replace("chr1", "chr2")
+    directory = cache(
+        tmp_path,
+        [r.replace("\t.\tGT:", "\tMOCK_ANNO=test\tGT:") for r in (first, second)],
+        header,
+    )
+    bare = first.replace("chr1", "1")
+    source = bcf(
+        tmp_path,
+        "sample",
+        [bare, second] if partial else [bare],
+        header.replace("chr1", "1"),
+    )
+    original = source.read_bytes()
+    run = manager(tmp_path / "standalone", source)
+
+    def route():
+        if standalone:
+            run.run("annotate", db_bcf=directory / "vcfcache_annotated.bcf")
+            return run.last_run_stats
+        return json.loads((lookup(directory, source) / "statistics.json").read_text())
+
+    if not partial:
+        with pytest.raises(
+            RuntimeError, match="No contigs in common.*1 vs chr1.*rename-chrs"
+        ):
+            route()
+        assert not run.output_file.exists()
+        assert not (tmp_path / "lookup").exists()
+    else:
+        stats = route()
+        assert stats["missing_variants"] == 1
+        assert "1 vs chr1" in stats["contig_warning"]
+        assert stats["contig_warning"] in caplog.text
+        if standalone:
+            direct = manager(tmp_path / "direct", source)
+            direct.run("annotate-nocache")
+            assert records(run.output_file) == records(direct.output_file)
+        else:
+            assert records(tmp_path / "lookup/misses.vcf.gz") == (bare + "\n").encode()
+    assert source.read_bytes() == original
+
+
+@pytest.mark.parametrize(
+    "sample,cache_name", [("chr1", "1"), ("1", "chr1"), ("chrM", "MT"), ("MT", "chrM")]
+)
+def test_contig_aliases_are_diagnostic_only(sample, cache_name):
+    with pytest.raises(RuntimeError, match=f"{sample} vs {cache_name}"):
+        preserving.check_contig_overlap({sample}, {cache_name}, LOG)
+    warning = preserving.check_contig_overlap({sample, "X"}, {cache_name, "X"}, LOG)
+    assert f"{sample} vs {cache_name}" in warning
+
+
+def test_unrelated_contigs_are_not_reported_as_naming_mismatches(caplog):
+    with caplog.at_level(logging.INFO):
+        assert (
+            preserving.check_contig_overlap({"1", "2", "3"}, {"2", "3", "4"}, LOG)
+            is None
+        )
+    assert "overlap=2" in caplog.text
+    assert "Overlapping contigs" in caplog.text
+    assert "mismatch" not in caplog.text
+    with pytest.raises(RuntimeError, match="No contigs in common") as error:
+        preserving.check_contig_overlap({"scaffold_1"}, {"chr1"}, LOG)
+    assert "rename-chrs" not in str(error.value)
+
+
 @pytest.mark.parametrize("fmt", ["vcf.gz", "bcf", "vcf"])
 def test_split_matches_standalone(tmp_path, monkeypatch, fmt):
     monkeypatch.setattr(preserving, "MIN_SHARD", 1)

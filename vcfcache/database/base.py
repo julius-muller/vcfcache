@@ -129,17 +129,6 @@ class VCFDatabase:
                 "or tabix for compressed VCF files."
             )
 
-    def _list_contigs(self, bcf: Path) -> list[str]:
-        """List contigs using bcftools index -s."""
-        self.ensure_indexed(bcf)
-        res = subprocess.run(
-            [str(self.bcftools_path), "index", "-s", str(bcf)],
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-        return [line.split()[0] for line in res.stdout.splitlines() if line.strip()]
-
     def validate_bcf_header(
         self, bcf_path: Path, norm: bool = True
     ) -> Tuple[bool, Optional[str]]:

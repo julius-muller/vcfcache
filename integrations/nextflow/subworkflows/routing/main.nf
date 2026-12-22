@@ -6,7 +6,14 @@ workflow VCFCACHE_ROUTE {
     samples  // [meta, indexed VCF.gz/BCF, index, recipe cache directory]
 
     main:
-    routed = VCFCACHE_LOOKUP(samples).bundle.branch {
+    // Nextflow hides stderr for successful tasks. Surface partial mismatches
+    // here too, including on resume. Older lookup bundles lack this field.
+    routed = VCFCACHE_LOOKUP(samples).bundle.map { meta, bundle, count ->
+        def stats = new groovy.json.JsonSlurper().parseText(bundle.resolve('statistics.json').text)
+        if (stats.contig_warning)
+            log.warn "${meta.id}:${meta.recipe}: ${stats.contig_warning}"
+        tuple(meta, bundle, count)
+    }.branch {
         meta, bundle, count ->
         misses: count.toLong() > 0
         all_hits: true

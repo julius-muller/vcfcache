@@ -22,49 +22,6 @@ def test_wavg():
     assert VCFAnnotator.wavg(0.1, None, 5, 0) == 0.1
 
 
-def test_log_contig_overlap_reports(monkeypatch):
-    annotator = VCFAnnotator.__new__(VCFAnnotator)
-    annotator.cache_file = Path("cache.bcf")
-    annotator.input_vcf = Path("input.bcf")
-
-    class _Logger:
-        def __init__(self):
-            self.messages = []
-
-        def info(self, msg):
-            self.messages.append(msg)
-
-    annotator.logger = _Logger()
-
-    def _list_contigs(bcf):
-        if bcf == annotator.cache_file:
-            return ["1", "2", "3"]
-        return ["2", "3", "4"]
-
-    annotator._list_contigs = _list_contigs  # type: ignore[method-assign]
-
-    annotator._log_contig_overlap()
-    assert any("overlap=2" in msg for msg in annotator.logger.messages)
-    assert any("Overlapping contigs" in msg for msg in annotator.logger.messages)
-
-
-def test_log_contig_overlap_no_overlap(monkeypatch):
-    annotator = VCFAnnotator.__new__(VCFAnnotator)
-    annotator.cache_file = Path("cache.bcf")
-    annotator.input_vcf = Path("input.bcf")
-    annotator.logger = None
-
-    def _list_contigs(bcf):
-        if bcf == annotator.cache_file:
-            return ["1"]
-        return ["2"]
-
-    annotator._list_contigs = _list_contigs  # type: ignore[method-assign]
-
-    with pytest.raises(RuntimeError):
-        annotator._log_contig_overlap()
-
-
 def test_process_variant_annotations():
     annotator = VCFAnnotator.__new__(VCFAnnotator)
     info = {
@@ -82,22 +39,6 @@ def test_process_variant_annotations():
     assert "gnomade_ac" not in info
     assert "gnomadg_af" not in info
     assert "gnomade_af" not in info
-
-
-def test_list_contigs_parses_output(monkeypatch, tmp_path):
-    annotator = VCFAnnotator.__new__(VCFAnnotator)
-    annotator.bcftools_path = Path("/usr/bin/bcftools")
-
-    annotator.ensure_indexed = lambda *_a, **_k: None  # type: ignore[assignment]
-
-    class _Res:
-        stdout = "1\t100\n2\t200\n\n"
-
-    monkeypatch.setattr(
-        "vcfcache.database.annotator.subprocess.run", lambda *a, **k: _Res()
-    )
-    contigs = annotator._list_contigs(tmp_path / "x.bcf")
-    assert contigs == ["1", "2"]
 
 
 def test_process_region_basic(monkeypatch):
@@ -171,9 +112,6 @@ def test_convert_to_parquet_success(monkeypatch, tmp_path):
     class _DF:
         def __init__(self, empty=False):
             self.empty = empty
-
-        def __len__(self):
-            return 1
 
         def __len__(self):
             return 1
@@ -927,21 +865,3 @@ def test_vcf_annotator_init_minimal(monkeypatch, tmp_path):
 
     assert annotator.output_dir.exists()
     assert annotator.annotation_name == "anno1"
-
-
-def test_chr_prefix_hint_detects_naming_mismatch():
-    hint = VCFAnnotator._chr_prefix_hint(
-        {"1", "2", "X"}, {"chr1", "chr2", "chrX", "chrY"}
-    )
-    assert "adding" in hint and "rename-chrs" in hint
-
-    hint = VCFAnnotator._chr_prefix_hint({"chr1", "chr2"}, {"1", "2", "3"})
-    assert "removing" in hint
-
-
-def test_chr_prefix_hint_silent_when_prefix_does_not_explain_mismatch():
-    # A genuinely different assembly must not be reported as a naming issue.
-    assert VCFAnnotator._chr_prefix_hint({"scaffold_1"}, {"chr1", "chr2"}) == ""
-    # Nor must a prefix change that fixes only some of the contigs.
-    assert VCFAnnotator._chr_prefix_hint({"1", "2", "99"}, {"chr1", "chr2"}) == ""
-    assert VCFAnnotator._chr_prefix_hint(set(), {"chr1"}) == ""

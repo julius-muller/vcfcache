@@ -148,6 +148,51 @@ def index_stats(bcftools, path):
     return occupied
 
 
+def check_contig_overlap(sample: set[str], cache: set[str], logger) -> str | None:
+    """Diagnose naming differences on occupied contigs, never rewrite them."""
+    overlap = sorted(sample & cache)
+    logger.info(
+        f"Contig overlap: cache={len(cache)} input={len(sample)} overlap={len(overlap)}"
+    )
+    if not sample or not cache:
+        return None  # Empty inputs and caches are valid.
+
+    # These are suggestions, not evidence that the references are identical.
+    pairs = []
+    for name in sorted(sample - cache):
+        alt = name[3:] if name.startswith("chr") else f"chr{name}"
+        if alt not in cache:
+            alt = {"chrM": "MT", "MT": "chrM"}.get(name, "")
+        if alt in cache:
+            pairs.append((name, alt))
+    examples = ", ".join(f"{a} vs {b}" for a, b in pairs[:5])
+    advice = (
+        "Check the reference assembly first. For a naming difference on the "
+        "same assembly, use 'bcftools annotate --rename-chrs' on a copy."
+    )
+    if not overlap:
+        hint = "Check that both use the same reference genome and contig naming."
+        if pairs:
+            hint = f"Possible contig naming mismatch (input vs cache: {examples}). {advice}"
+        raise RuntimeError("No contigs in common between cache and input. " + hint)
+
+    logger.info(f"Overlapping contigs (first 10): {', '.join(overlap[:10])}")
+    if not pairs:
+        return None
+    affected = (
+        "the affected contig"
+        if len(pairs) == 1
+        else f"all {len(pairs)} affected contigs"
+    )
+    warning = (
+        f"Possible contig naming mismatch (input vs cache: {examples}). "
+        f"Records on {affected} will be cache misses; "
+        f"no names were changed. {advice}"
+    )
+    logger.warning(f"WARNING: {warning}")
+    return warning
+
+
 # One awk process per contig does the per-record work at C speed and in
 # parallel; Python only reads its few result lines. Within a locus, a key seen
 # twice marks the position. Keys compare without case, as bcftools compares
@@ -937,7 +982,17 @@ def partition(bcftools, threads, work, source, cache, total, tag, logger, manage
     # tag without a header line cannot slip through as a hit: the
     # lookup's bcftools annotate stops at undeclared INFO tags.
     marked = f"##INFO=<ID={tag}," in headers[0]
-    windowed = bool(total) and count(bcftools, cache) > WINDOW_RATIO * total
+    # Both standalone annotation and split lookup must check before any
+    # routing or recipe startup. Header declarations may include unused names.
+    stats_ = index_stats(bcftools, source)
+    cache_stats = index_stats(bcftools, cache)
+    cache_total = count(bcftools, cache)
+    if (total and not stats_) or (cache_total and not cache_stats):
+        raise RuntimeError("Cannot determine occupied contigs from the index")
+    contig_warning = check_contig_overlap(
+        {row[0] for row in stats_}, {row[0] for row in cache_stats}, logger
+    )
+    windowed = bool(total) and cache_total > WINDOW_RATIO * total
     # One parallel pass over the input's keys places equal-record cuts
     # and finds duplicate positions and, for small inputs, windows.
     parts = max(1, min(int(SHARDS_PER_THREAD * threads), -(-total // MIN_SHARD)))
@@ -945,7 +1000,6 @@ def partition(bcftools, threads, work, source, cache, total, tag, logger, manage
     # Large inputs are cut from the index alone, in file order, and
     # each shard's duplicate scan runs beside its cache lookup. Small
     # inputs need their windows first, so they are scanned up front.
-    stats_ = index_stats(bcftools, source)
     refs = read_index(bcftools, source, stats_) if total else None
     header = contig_order(bcftools, source, stats_)
     # File order, from the index; from the records when it cannot be
@@ -1244,6 +1298,8 @@ def partition(bcftools, threads, work, source, cache, total, tag, logger, manage
         "cache_access": "windows" if windowed else "contigs",
         "hit_marker": marked,
     }
+    if contig_warning:
+        stats["contig_warning"] = contig_warning
 
     if manager is None:
         for future in prepared:
