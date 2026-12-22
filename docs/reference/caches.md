@@ -18,6 +18,42 @@ For a different recipe, download the gnomAD AF ≥ 1% blueprint alone (no
 annotations): [GRCh38](https://doi.org/10.5281/zenodo.18190436) or
 [GRCh37, lifted from GRCh38](https://doi.org/10.5281/zenodo.18190442).
 
+## GRCh37 on b37 or hs37d5
+
+The lifted GRCh37 1% blueprint uses UCSC hg19 names (`chr1`, `chr2`, …).
+If your samples and FASTA use `1`, `2`, …, **rename a copy of the blueprint sites
+and check REF against your exact FASTA before building the cache**. VCFcache
+does not translate names. Renaming is not liftover.
+
+??? example "Prepare a local b37 blueprint once (Bash)"
+    Use a fresh directory, an indexed FASTA and your GRCh37 `params.yaml`.
+    Confirm the assembly and inspect the occupied contigs first.
+
+    ```bash
+    vcfcache blueprint-init --doi 10.5281/zenodo.18190442 -o blueprints
+    SITES=blueprints/gnomad_v4.1_GRCh37_joint_af001/blueprint/vcfcache.bcf
+    FASTA=/path/to/hs37d5.fa
+    bcftools index -s "$SITES"
+    ```
+
+    Adjust `SITES` to the extracted path if needed. This map covers the
+    blueprint's primary chromosomes 1–22, X and Y. It does not add mitochondrial
+    (`MT`) or decoy sites. Do not assume that `chrM` and `MT` are interchangeable.
+
+    ```bash
+    set -euo pipefail
+    for c in {1..22} X Y; do printf 'chr%s\t%s\n' "$c" "$c"; done > hg19-to-b37.tsv
+    bcftools annotate --rename-chrs hg19-to-b37.tsv -Ob -W -o b37.bcf "$SITES"
+    bcftools norm -f "$FASTA" -c e -Ou -o /dev/null b37.bcf
+    vcfcache blueprint-init -i b37.bcf -o b37-checked -y params.yaml
+    ```
+
+    The REF check stops on a mismatch. Investigate before continuing; do not
+    swap or discard alleles automatically. Only the check's output goes to
+    `/dev/null`: the new blueprint uses the renamed sites at their original
+    positions. [Build your recipe](../guides/own-pipeline.md#3-build-the-cache)
+    with `ROOT=b37-checked`, leaving the download and samples untouched.
+
 ## Download locations
 
 !!! warning "Use separate destinations with 0.6.1"

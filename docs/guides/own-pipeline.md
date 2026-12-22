@@ -137,6 +137,9 @@ the VEP version command for another annotator.
 
 ## 3. Build the cache
 
+Using **b37 or hs37d5** with unprefixed contigs? [Prepare the lifted GRCh37
+blueprint](../reference/caches.md#grch37-on-b37-or-hs37d5) before running `cache-build`.
+
 Choose a blueprint, then annotate it once:
 
 ```bash

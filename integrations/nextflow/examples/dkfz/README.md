@@ -85,7 +85,9 @@ requires its own recipe and validation. Don't send the augmented table to merge.
    Use VCFcache ≥0.7.0 in both stages, with either local modules or a matching DSL2 checkout.
 2. Build the matching VEP 110 cache once. The hg19 1% blueprint is available via
    `vcfcache blueprint-init --doi 10.5281/zenodo.18190442 -o blueprints`.
-   Confirm the assembly and use a **newly annotated** recipe directory.
+   The sites use names such as `chr1` and `chr2`. For hs37d5 (`1`, `2`, …),
+   [rename a copy and verify REF against your FASTA](../../../../docs/reference/caches.md#grch37-on-b37-or-hs37d5)
+   before building. Use a **newly annotated** recipe directory.
 3. On one approved input, use separate output directories and fresh work for
    each timed path. Run the existing workflow with caching off and then on.
    Record the VEP flags, data versions, threads, hit counts and elapsed time.
