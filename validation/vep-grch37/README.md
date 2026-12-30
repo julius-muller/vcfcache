@@ -36,6 +36,15 @@ each time. **Stop here and review review22/review.json first.**
   CSQ layout, ordered records and genotypes are checked, not volatile run metadata.
   This checks rendered records and decoded values, not byte identity of compressed
   files. Unexplained changes fail the review; investigate locally before scaling up.
+- `different_rendered_records` counts text differences, as in the original ZIP.
+  `decoded_only_differences` counts additional differences hidden by rounding.
+  Finite values must match exactly. Two NaNs match only in the same position;
+  a NaN and a missing value are different. `matched_nan_records` counts records
+  with matched NaNs, not necessarily discrepancies. `matched_nan_fields` and
+  `decoded_difference_fields` group the decoded checks by field class (QUAL,
+  END, INFO or FORMAT), once per record per class. These counts can overlap.
+  For a recheck, use the same pair and a **new** output directory, e.g.
+  `python benchmark.py review "$PAIR" review22-recheck`.
 - Compare direct.recipe_command_s with cached.recipe_including_stream_wait_s
   under log_intervals. The latter includes any wait for streamed input, not just
   VEP compute. A long wait_for_recipe_s means lookup had already finished and

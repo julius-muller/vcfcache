@@ -2,6 +2,7 @@
 
 import datetime as dt
 import json
+import math
 import re
 import tempfile
 from collections import Counter
@@ -25,17 +26,17 @@ def info_tags(text):
     return tags
 
 
-def compare_records(a, b):
-    if str(a) == str(b):
+def compare_rendered(a, b):
+    if a == b:
         return "identical"
-    x, y = [str(r).rstrip("\n").split("\t") for r in (a, b)]
+    x, y = [r.rstrip("\n").split("\t") for r in (a, b)]
     if x[:7] != y[:7] or x[8:] != y[8:]:
         return "fixed_or_sample_difference"
     ia, ib = info_tags(x[7]), info_tags(y[7])
     order = list(ia) != list(ib)
     if ia.keys() != ib.keys():
         return "info_difference"
-    if any(ia[k] != ib[k] or a.info[k] != b.info[k] for k in ia if k != "CSQ"):
+    if any(ia[k] != ib[k] for k in ia if k != "CSQ"):
         return "info_difference"
     if ia.get("CSQ") != ib.get("CSQ"):
         # Whole allele|gene|consequence|scores tuples, with multiplicities intact.
@@ -49,8 +50,56 @@ def compare_records(a, b):
     return "info_order_only" if order else "other_difference"
 
 
+def same_value(x, y):
+    """Compare decoded scalars and vectors exactly, including each NaN position."""
+    if x == y:
+        return True
+    if isinstance(x, tuple) and isinstance(y, tuple):
+        return len(x) == len(y) and all(
+            same_value(i, j) for i, j in zip(x, y, strict=True)
+        )
+    return (
+        isinstance(x, float)
+        and isinstance(y, float)
+        and math.isnan(x)
+        and math.isnan(y)
+    )
+
+
+def decoded_checks(a, b, names):
+    """Return field classes only, never sample names, positions or values."""
+    changed = set()
+    matched_nan = set()
+
+    def check(field, x, y):
+        if x != y:
+            if same_value(x, y):
+                matched_nan.add(field)
+            else:
+                changed.add(field)
+
+    check("QUAL", a.qual, b.qual)
+    # END is reserved in pysam. Its presence and spelling are checked in
+    # compare_rendered; the decoded interval end is exposed as record.stop.
+    check("END", a.stop, b.stop)
+    for key in a.info:
+        if key not in ("CSQ", "END"):
+            check("INFO", a.info[key], b.info[key])
+    for name in names:
+        left, right = a.samples[name], b.samples[name]
+        if left.phased != right.phased:
+            changed.add("FORMAT")
+        # Rendered checks already require the same FORMAT keys and sample order.
+        for key, value in left.items():
+            check("FORMAT", value, right[key])
+    return changed, matched_nan
+
+
 def compare(direct, cached, expected=None):
     counts = Counter()
+    rendered = decoded_only = matched_nan_records = 0
+    decoded_differences = Counter()
+    nan_fields = Counter()
     with pysam.VariantFile(direct) as left, pysam.VariantFile(cached) as right:
         names = list(left.header.samples)
         if names != list(right.header.samples):
@@ -69,7 +118,9 @@ def compare(direct, cached, expected=None):
         for n, (a, b) in enumerate(zip_longest(left, right), 1):
             if a is None or b is None:
                 raise ValueError("Different output record counts")
-            kind = compare_records(a, b)
+            kind = compare_rendered(str(a), str(b))
+            same_text = kind == "identical"
+            rendered += not same_text
             # Pysam can round floats during rendering. Check decoded values too.
             if kind in {
                 "identical",
@@ -77,16 +128,17 @@ def compare(direct, cached, expected=None):
                 "csq_order_only",
                 "both_orders_only",
             }:
-                if a.qual != b.qual or any(
-                    a.info[k] != b.info[k] for k in a.info if k != "CSQ"
-                ):
-                    kind = "numeric_or_info_difference"
-                elif any(
-                    a.samples[k].phased != b.samples[k].phased
-                    or dict(a.samples[k]) != dict(b.samples[k])
-                    for k in names
-                ):
-                    kind = "fixed_or_sample_difference"
+                changed, matched_nan = decoded_checks(a, b, names)
+                decoded_differences.update(changed)
+                nan_fields.update(matched_nan)
+                matched_nan_records += bool(matched_nan)
+                if changed:
+                    decoded_only += same_text
+                    kind = (
+                        "fixed_or_sample_difference"
+                        if "FORMAT" in changed
+                        else "numeric_or_info_difference"
+                    )
             counts[kind] += 1
             if n % 10000 == 0:
                 note(f"Compared {n:,} records")
@@ -99,7 +151,11 @@ def compare(direct, cached, expected=None):
         records=n,
         samples=len(names),
         categories=dict(counts),
-        different_rendered_records=n - counts["identical"],
+        different_rendered_records=rendered,
+        decoded_only_differences=decoded_only,
+        decoded_difference_fields=dict(decoded_differences),
+        matched_nan_records=matched_nan_records,
+        matched_nan_fields=dict(nan_fields),
         order_only=order,
         unexplained=unexplained,
     )

@@ -14,7 +14,10 @@ HEAD = """##fileformat=VCFv4.2
 ##contig=<ID=22,length=200>
 ##INFO=<ID=CSQ,Number=.,Type=String,Description="Format: Gene|Consequence|Score">
 ##INFO=<ID=DP,Number=1,Type=Integer,Description="depth">
+##INFO=<ID=END,Number=1,Type=Integer,Description="end">
+##INFO=<ID=X,Number=.,Type=Float,Description="values">
 ##FORMAT=<ID=GT,Number=1,Type=String,Description="genotype">
+##FORMAT=<ID=Y,Number=.,Type=Float,Description="values">
 #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tONE\tTWO
 """
 A = "A|intron_variant&non_coding_transcript_variant|4"
@@ -26,6 +29,15 @@ def record(entries, reverse=False):
     if reverse:
         items.reverse()
     return "22\t2\t.\tC\tG\t.\tPASS\t" + ";".join(items) + "\tGT\t1|0\t1/1\n"
+
+
+def numeric_row(entries):
+    return (
+        record(entries)
+        .replace("G\t.\tPASS", "<DEL>\tnan\tPASS")
+        .replace("DP=1", "DP=1;END=30;X=nan,1.0000001")
+        .replace("GT\t1|0\t1/1", "GT:Y\t1|0:nan,1.0000001\t1/1:.,nan")
+    )
 
 
 class Review(unittest.TestCase):
@@ -75,6 +87,49 @@ class Review(unittest.TestCase):
             report = compare(self.left, self.right)
             self.assertEqual(report["categories"], {label: 1})
             self.assertEqual(report["unexplained"], 0)
+
+    def test_matched_nan_with_symbolic_end_and_csq_reordering(self):
+        row = numeric_row([A, B])
+        self.left.write_text(HEAD + row + row)
+        self.right.write_text(HEAD + row + numeric_row([B, A]))
+        report = compare(self.left, self.right)
+        self.assertEqual(report["categories"], {"identical": 1, "csq_order_only": 1})
+        self.assertEqual(
+            report["matched_nan_fields"], {"INFO": 2, "FORMAT": 2, "QUAL": 2}
+        )
+        self.assertEqual(report["matched_nan_records"], 2)
+        self.assertEqual(report["different_rendered_records"], 1)
+        self.assertEqual(report["unexplained"], 0)
+
+    def test_nan_does_not_hide_changes(self):
+        row = numeric_row([A, B])
+        self.left.write_text(HEAD + row)
+        for bad in (
+            row.replace("END=30", "END=31"),
+            row.replace("X=nan", "X=."),
+            row.replace("X=nan", "X=0"),
+            row.replace(".,nan", "nan,."),
+            row.replace("\tnan\t", "\t.\t"),
+            row.replace("1|0", "0|1"),
+        ):
+            self.right.write_text(HEAD + bad)
+            self.assertEqual(compare(self.left, self.right)["unexplained"], 1)
+
+    def test_distinct_floats_rendered_identically_still_fail(self):
+        row = numeric_row([A, B]).replace("\tnan\t", "\t1.0000001\t")
+        self.left.write_text(HEAD + row)
+        for field, part in (
+            ("QUAL", "\t1.0000001\t"),
+            ("INFO", "X=nan,1.0000001"),
+            ("FORMAT", "1|0:nan,1.0000001"),
+        ):
+            bad = row.replace(part, part.replace("1.0000001", "1.0000002"))
+            self.right.write_text(HEAD + bad)
+            report = compare(self.left, self.right)
+            self.assertEqual(report["different_rendered_records"], 0)
+            self.assertEqual(report["decoded_only_differences"], 1)
+            self.assertEqual(report["decoded_difference_fields"], {field: 1})
+            self.assertEqual(report["unexplained"], 1)
 
     def test_real_differences(self):
         row = record([A, B, A])
