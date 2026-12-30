@@ -1,0 +1,19 @@
+genome_build: GRCh37
+required_tool_version: "115.2"
+must_contain_info_tag: CSQ
+annotation_cmd: |
+  ${params.bcftools_cmd} view ${INPUT_BCF} | \
+  ${params.annotation_tool_cmd} --input_file STDIN --output_file STDOUT \
+    --species homo_sapiens --assembly GRCh37 --format vcf --vcf \
+    --af_gnomadg --af_gnomade --offline --cache \
+    --dir_cache "${params.vep_dir}" --dir_plugins "${params.vep_dir}/Plugins/" \
+    --fork ${params.vep_forks} --fasta "${params.fasta}" \
+    --total_length --no_escape --polyphen s --sift s --canonical \
+    --protein --biotype --force_overwrite --no_stats --per_gene \
+    --pick_order biotype,mane_select,canonical,appris,tsl,ccds,rank,length,ensembl,refseq \
+    --safe \
+    --plugin "CADD,${params.cadd_snv},${params.cadd_indel}" \
+    --plugin "AlphaMissense,file=${params.alphamissense}" \
+    --plugin "SpliceAI,snv=${params.spliceai_snv},indel=${params.spliceai_indel}" \
+    --check_ref --dont_skip --warning_file "${AUXILIARY_DIR}/warnings.txt" | \
+  ${params.bcftools_cmd} view -Ob1 -W -o "${OUTPUT_BCF}"

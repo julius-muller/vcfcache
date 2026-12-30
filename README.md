@@ -73,5 +73,6 @@ once per recipe; some annotators have [known differences](https://julius-muller.
 
 [Documentation](https://julius-muller.github.io/vcfcache/) · [Published caches](https://julius-muller.github.io/vcfcache/reference/caches/) ·
 [Benchmarks](https://github.com/julius-muller/vcfcache/tree/main/benchmarks) ·
+[VEP validation kit](https://github.com/julius-muller/vcfcache/tree/main/validation/vep-grch37) ·
 [Changelog](https://julius-muller.github.io/vcfcache/changelog/) · [Citation](https://github.com/julius-muller/vcfcache/blob/main/CITATION.cff) ·
 [Issues](https://github.com/julius-muller/vcfcache/issues) · GPL-3.0

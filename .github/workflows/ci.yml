@@ -155,6 +155,9 @@ jobs:
           VCFCACHE_BCFTOOLS: ${{ github.workspace }}/.local/bin/bcftools
         run: .venv/bin/python -m pytest -q --cov=vcfcache --cov-branch --cov-report=xml
 
+      - name: Check standalone VEP validation scripts
+        run: .venv/bin/python -m unittest discover -s validation/vep-grch37 -p test_review.py
+
       - uses: nf-core/setup-nextflow@v2.1.4
         with:
           version: "25.10.2"

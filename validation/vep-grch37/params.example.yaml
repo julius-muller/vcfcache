@@ -1,0 +1,16 @@
+# Edit the seven paths below. VEP and bcftools must be on PATH.
+genome_build: GRCh37
+annotation_tool_cmd: vep
+tool_version_command: "vep | awk '/ensembl-vep/ {print $NF}'"
+bcftools_cmd: bcftools
+temp_dir: /tmp
+threads: 38
+vep_forks: 38
+
+vep_dir: /path/to/vep-cache
+fasta: /path/to/GRCh37-lite.fa
+cadd_snv: /path/to/cadd-snv.tsv.gz
+cadd_indel: /path/to/cadd-indel.tsv.gz
+alphamissense: /path/to/AlphaMissense_hg19.tsv.gz
+spliceai_snv: /path/to/spliceai-snv.vcf.gz
+spliceai_indel: /path/to/spliceai-indel.vcf.gz
